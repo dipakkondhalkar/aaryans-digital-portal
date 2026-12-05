@@ -1,0 +1,78 @@
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+
+function getAuthHeaders() {
+  const token = localStorage.getItem("aaryans_admin_token");
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+export async function loginAdmin(username, password) {
+  const res = await fetch(`${API_URL}/api/admin/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Login failed");
+  return data;
+}
+
+export async function updateAdminCredentials(username, password) {
+  const res = await fetch(`${API_URL}/api/admin/credentials`, {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ username, password }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to update credentials");
+  return data;
+}
+
+export async function fetchAllCards() {
+  const res = await fetch(`${API_URL}/api/cards`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to load cards");
+  return data;
+}
+
+export async function createCardApi(card) {
+  const res = await fetch(`${API_URL}/api/cards`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(card),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to create card");
+  return data;
+}
+
+export async function updateCardApi(id, card) {
+  const res = await fetch(`${API_URL}/api/cards/${id}`, {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(card),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to update card");
+  return data;
+}
+
+export async function deleteCardApi(id) {
+  const res = await fetch(`${API_URL}/api/cards/${id}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to delete card");
+  return data;
+}
+
+export async function fetchPublicCard(slugOrId) {
+  const res = await fetch(`${API_URL}/api/public/cards/${slugOrId}`);
+  if (!res.ok) return null;
+  return await res.json();
+}
