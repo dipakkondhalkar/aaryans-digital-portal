@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
-import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import {
+  BrowserRouter as Router,
+  Routes,
+  Route,
+  Navigate,
+} from "react-router-dom";
 
 import AdminPage from "./pages/AdminPage";
+import PublicFormPage from "./pages/PublicFormPage";
 import PublicCardView from "./pages/PublicCardView";
 import { STORAGE_KEYS } from "./config";
 import { readJSON, writeJSON } from "./utils/storage";
@@ -31,9 +37,26 @@ export default function App() {
     <Router>
       <div className="min-h-screen bg-slate-100">
         <Routes>
-          {/* FIRST PAGE: ADMIN LOGIN -> FORM + DATABASE */}
+          {/* PUBLIC FORM-ONLY PAGE (shareable at /form) */}
+          <Route
+            path="/form"
+            element={<PublicFormPage cards={cards} setCards={setCards} />}
+          />
+
+          {/* ADMIN LOGIN -> FORM + DATABASE */}
           <Route
             path="/"
+            element={
+              <AdminPage
+                cards={cards}
+                setCards={setCards}
+                adminCreds={adminCreds}
+                setAdminCreds={setAdminCreds}
+              />
+            }
+          />
+          <Route
+            path="/admin"
             element={
               <AdminPage
                 cards={cards}

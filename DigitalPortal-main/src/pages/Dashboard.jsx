@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import AdminHeader from "../components/AdminHeader";
 import CardForm from "../components/CardForm";
@@ -10,11 +10,15 @@ import CredentialsModal from "../components/CredentialsModal";
 import SuccessToast from "../components/SuccessToast";
 import { PHONE_REGEX } from "../config";
 import {
+  fetchAllCards,
   createCardApi,
   updateCardApi,
+  updateCardStatusApi,
   deleteCardApi,
   updateAdminCredentials,
 } from "../lib/api";
+
+const AUTO_SYNC_INTERVAL_MS = 12000;
 
 export default function Dashboard({
   cards,
@@ -28,6 +32,7 @@ export default function Dashboard({
   const [viewCard, setViewCard] = useState(null);
   const [editingCard, setEditingCard] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [isMutating, setIsMutating] = useState(false);
   const [success, setSuccess] = useState("");
 
   const showSuccess = (message) => {
@@ -37,13 +42,54 @@ export default function Dashboard({
     }, 3000);
   };
 
+  const syncCardsSilently = useCallback(async () => {
+    if (isMutating || editingCard || showSettings) return;
+
+    try {
+      const latestCards = await fetchAllCards();
+      if (Array.isArray(latestCards)) {
+        setCards(latestCards);
+      }
+    } catch (err) {
+      console.error("Background card sync failed:", err);
+    }
+  }, [isMutating, editingCard, showSettings, setCards]);
+
+  useEffect(() => {
+    syncCardsSilently();
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        syncCardsSilently();
+      }
+    }, AUTO_SYNC_INTERVAL_MS);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        syncCardsSilently();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+    };
+  }, [syncCardsSilently]);
+
   const createCard = async (newCard) => {
+    setIsMutating(true);
     try {
       const saved = await createCardApi(newCard);
       setCards((previous) => [saved, ...previous]);
       setGeneratedCard(saved);
     } catch (err) {
       showSuccess(err.message);
+    } finally {
+      setIsMutating(false);
     }
   };
 
@@ -53,6 +99,7 @@ export default function Dashboard({
       return;
     }
 
+    setIsMutating(true);
     try {
       const saved = await updateCardApi(updatedCard.id, updatedCard);
       setCards((previous) =>
@@ -62,20 +109,48 @@ export default function Dashboard({
       showSuccess("Card details updated successfully!");
     } catch (err) {
       showSuccess(err.message);
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleStatusChange = async (cardId, nextStatus) => {
+    setIsMutating(true);
+    try {
+      const updated = await updateCardStatusApi(cardId, nextStatus);
+      setCards((previous) =>
+        previous.map((card) =>
+          card.id === cardId
+            ? {
+                ...(updated && typeof updated === "object" ? updated : card),
+                status: nextStatus,
+              }
+            : card,
+        ),
+      );
+      showSuccess(`Card marked as ${nextStatus}.`);
+    } catch (err) {
+      showSuccess(err.message);
+    } finally {
+      setIsMutating(false);
     }
   };
 
   const deleteCard = async (id) => {
+    setIsMutating(true);
     try {
       await deleteCardApi(id);
       setCards((previous) => previous.filter((card) => card.id !== id));
       showSuccess("Card deleted successfully!");
     } catch (err) {
       showSuccess(err.message);
+    } finally {
+      setIsMutating(false);
     }
   };
 
   const saveCredentials = async (creds) => {
+    setIsMutating(true);
     try {
       const updated = await updateAdminCredentials(
         creds.username,
@@ -86,6 +161,8 @@ export default function Dashboard({
       showSuccess("Admin credentials updated successfully!");
     } catch (err) {
       showSuccess(err.message);
+    } finally {
+      setIsMutating(false);
     }
   };
 
@@ -114,6 +191,7 @@ export default function Dashboard({
               onView={setViewCard}
               onEdit={setEditingCard}
               onDelete={deleteCard}
+              onStatusChange={handleStatusChange}
             />
           )}
         </div>

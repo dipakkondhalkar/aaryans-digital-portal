@@ -12,6 +12,8 @@ export function createCardUrl(card) {
     email: card.email || "",
     phone: card.phone || "",
     address: card.address || "",
+    bloodGroup: card.bloodGroup || "",
+    emergencyNumber: card.emergencyNumber || "",
     company: card.company || COMPANY_NAME,
     website: card.website || COMPANY_WEBSITE,
   };
@@ -21,7 +23,6 @@ export function createCardUrl(card) {
     window.location.origin,
   );
 
-  // Store complete card data inside the QR URL.
   url.searchParams.set("data", JSON.stringify(payload));
 
   return url.toString();
@@ -40,7 +41,7 @@ FN:${card.fullName || ""}
 TITLE:${card.title || ""}
 ORG:Aaryans Group of Companies
 TEL;TYPE=CELL:${card.phone || ""}
-EMAIL:${card.email || ""}
+${card.emergencyNumber ? `TEL;TYPE=WORK,VOICE:${card.emergencyNumber}\n` : ""}EMAIL:${card.email || ""}
 ADR;TYPE=WORK:;;${(card.address || "").replace(/\n/g, ", ")}
 URL:https://www.aaryans.group
 END:VCARD`;
@@ -99,10 +100,29 @@ export function buildCard(formData) {
 
     address: formData.address.trim(),
 
+    bloodGroup: (formData.bloodGroup || "").trim(),
+
+    emergencyNumber: (formData.emergencyNumber || "").trim(),
+
     company: COMPANY_NAME,
 
     website: COMPANY_WEBSITE,
 
     createdAt: new Date().toLocaleDateString("en-IN"),
   };
+}
+
+export function getShortCardUrl(card) {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "https://aaryans-digital-portal.vercel.app";
+
+  const slugOrId =
+    String(card?.fullName || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "") || String(card?.id || "");
+
+  return `${origin}/card/${slugOrId}`;
 }

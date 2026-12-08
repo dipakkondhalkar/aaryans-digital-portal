@@ -1,4 +1,14 @@
-import { Mail, Phone, MapPin, Globe } from "lucide-react";
+import {
+  Mail,
+  Phone,
+  MapPin,
+  Globe,
+  Droplets,
+  PhoneCall,
+  Download,
+  Share2,
+  UserPlus,
+} from "lucide-react";
 
 import aaryansLogo from "../assets/image.png";
 
@@ -8,534 +18,664 @@ import { COMPANY_NAME, COMPANY_WEBSITE, COMPANY_WEBSITE_URL } from "../config";
    PREMIUM RESPONSIVE AARYANS BUSINESS CARD
    ========================================================= */
 
-export default function BusinessCard({ card }) {
+export default function BusinessCard({
+  card,
+  onDownload,
+  onShare,
+  onSaveContact,
+}) {
   if (!card) return null;
 
-  return (
-    <div
-      className="
-        business-card-font
-        w-full
-        max-w-[330px]
-        lg:max-w-[250px]
-        overflow-hidden
-        rounded-[20px]
-        border
-        border-[#ded5ca]
-        bg-[#faf8f4]
-        shadow-[0_18px_45px_rgba(59,24,26,0.18)]
-      "
-    >
-      {/* =====================================================
-          BROWN BRAND + NAME SECTION
-          ===================================================== */}
+  const fullName = card.fullName || card.full_name || "";
+  const title = card.title || "";
+  const email = card.email || "";
+  const phone = card.phone || "";
+  const address = card.address || "";
+  const bloodGroup = card.bloodGroup || card.blood_group || "";
+  const emergencyNumber = card.emergencyNumber || card.emergency_number || "";
+  const website = COMPANY_WEBSITE || "www.aaryans.group";
+  const hasActions = Boolean(onDownload || onShare || onSaveContact);
 
+  return (
+    <div className="w-full max-w-[330px] lg:max-w-[265px]">
       <div
         className="
-          bg-[#681F22]
-          px-4
-          pb-6
-          pt-6
-          lg:px-3
-          lg:pb-4
-          lg:pt-4
+          business-card-font
+          w-full
+          overflow-hidden
+          rounded-[20px]
+          border
+          border-[#ded5ca]
+          bg-[#faf8f4]
+          shadow-[0_18px_45px_rgba(59,24,26,0.18)]
         "
       >
-        {/* =================================================
-            LOGO
-            ================================================= */}
-
-        <div className="flex justify-center">
-          <img
-            src={aaryansLogo}
-            alt="Aaryans"
-            className="
-              h-[68px]
-              w-auto
-              max-w-[190px]
-              object-contain
-              drop-shadow-[0_5px_10px_rgba(0,0,0,0.20)]
-
-              lg:h-[52px]
-              lg:max-w-[150px]
-            "
-          />
-        </div>
-
-        {/* =================================================
-            COMPANY NAME
-            ================================================= */}
-
-        <p
-          className="
-            mt-2
-            text-center
-            text-[14px]
-            font-bold
-            tracking-[0.1px]
-            text-[#E2BA6E]
-
-            lg:mt-1.5
-            lg:text-[10px]
-          "
-        >
-          {COMPANY_NAME}
-        </p>
-
-        {/* =================================================
-            GOLD DIVIDER
-            ================================================= */}
+        {/* =====================================================
+            BROWN BRAND + NAME SECTION
+            ===================================================== */}
 
         <div
           className="
-            mx-auto
-            mt-3
-            flex
-            items-center
-            justify-center
-            gap-2
-
-            lg:mt-2
-          "
-        >
-          <span className="h-px w-7 bg-[#E2BA6E]/60 lg:w-5" />
-
-          <span
-            className="
-              h-1.5
-              w-1.5
-              rotate-45
-              bg-[#E2BA6E]
-
-              lg:h-1
-              lg:w-1
-            "
-          />
-
-          <span className="h-px w-7 bg-[#E2BA6E]/60 lg:w-5" />
-        </div>
-
-        {/* =================================================
-            WHITE NAME + DESIGNATION BOX
-            ================================================= */}
-
-        <div
-          className="
-            mt-5
-            rounded-[18px]
-            bg-white
+            bg-[#681F22]
             px-4
-            py-6
-            text-center
-            shadow-[0_10px_25px_rgba(0,0,0,0.18)]
-
-            lg:mt-3
-            lg:rounded-[14px]
-            lg:px-3
-            lg:py-4
+            pb-6
+            pt-6
+            lg:px-3.5
+            lg:pb-4
+            lg:pt-4
           "
         >
-          {/* NAME */}
+          {/* =================================================
+              LOGO
+              ================================================= */}
 
-          <h1
+          <div className="flex justify-center">
+            <img
+              src={aaryansLogo}
+              alt="Aaryans"
+              className="
+                h-[68px]
+                w-auto
+                max-w-[190px]
+                object-contain
+                drop-shadow-[0_5px_10px_rgba(0,0,0,0.20)]
+
+                lg:h-[52px]
+                lg:max-w-[150px]
+              "
+            />
+          </div>
+
+          {/* =================================================
+              COMPANY NAME
+              ================================================= */}
+
+          <p
             className="
-              break-words
-              text-[21px]
-              font-extrabold
-              uppercase
-              leading-tight
-              tracking-[0.3px]
-              text-[#681F22]
+              mt-2
+              text-center
+              text-[14px]
+              font-bold
+              tracking-[0.1px]
+              text-[#E2BA6E]
 
-              lg:text-[16px]
-              lg:tracking-[0.2px]
+              lg:mt-1.5
+              lg:text-[10px]
             "
           >
-            {card.fullName}
-          </h1>
+            {COMPANY_NAME}
+          </p>
 
-          {/* GOLD DIVIDER */}
+          {/* =================================================
+              GOLD DIVIDER
+              ================================================= */}
 
           <div
             className="
               mx-auto
               mt-3
-              h-[2px]
-              w-10
-              rounded-full
-              bg-[#E2BA6E]
+              flex
+              items-center
+              justify-center
+              gap-2
 
               lg:mt-2
-              lg:w-7
-            "
-          />
-
-          {/* DESIGNATION */}
-
-          <p
-            className="
-              mt-2
-              text-[14px]
-              font-medium
-              text-[#4A4A4A]
-
-              lg:mt-1.5
-              lg:text-[11px]
             "
           >
-            {card.title}
+            <span className="h-px w-7 bg-[#E2BA6E]/60 lg:w-5" />
+
+            <span
+              className="
+                h-1.5
+                w-1.5
+                rotate-45
+                bg-[#E2BA6E]
+
+                lg:h-1
+                lg:w-1
+              "
+            />
+
+            <span className="h-px w-7 bg-[#E2BA6E]/60 lg:w-5" />
+          </div>
+
+          {/* =================================================
+              WHITE NAME + DESIGNATION BOX
+              ================================================= */}
+
+          <div
+            className="
+              mt-5
+              min-w-0
+              rounded-[18px]
+              bg-white
+              px-4
+              py-6
+              text-center
+              shadow-[0_10px_25px_rgba(0,0,0,0.18)]
+
+              lg:mt-3
+              lg:rounded-[14px]
+              lg:px-3
+              lg:py-4
+            "
+          >
+            {/* NAME */}
+
+            <h1
+              className="
+                [overflow-wrap:anywhere]
+                text-[20px]
+                font-extrabold
+                uppercase
+                leading-tight
+                tracking-[0.3px]
+                text-[#681F22]
+
+                lg:text-[15px]
+                lg:tracking-[0.2px]
+              "
+            >
+              {fullName}
+            </h1>
+
+            {/* GOLD DIVIDER */}
+
+            <div
+              className="
+                mx-auto
+                mt-3
+                h-[2px]
+                w-10
+                rounded-full
+                bg-[#E2BA6E]
+
+                lg:mt-2
+                lg:w-7
+              "
+            />
+
+            {/* DESIGNATION */}
+
+            <p
+              className="
+                mt-2
+                [overflow-wrap:anywhere]
+                text-[13.5px]
+                font-medium
+                leading-snug
+                text-[#4A4A4A]
+
+                lg:mt-1.5
+                lg:text-[10.5px]
+              "
+            >
+              {title}
+            </p>
+          </div>
+        </div>
+
+        {/* =====================================================
+            CONTACT INFORMATION (3 LEFT + 3 RIGHT)
+            ===================================================== */}
+
+        <div
+          className="
+            bg-[#FAF8F5]
+            px-3.5
+            py-5
+
+            lg:px-2.5
+            lg:py-3.5
+          "
+        >
+          <div className="grid min-w-0 grid-cols-[0.95fr_1.15fr] items-start gap-2.5 lg:gap-2">
+            {/* LEFT (3 ITEMS): EMAIL, PHONE, ADDRESS */}
+            <div
+              className="
+                min-w-0
+                space-y-3.5
+
+                lg:space-y-2.5
+              "
+            >
+              {/* EMAIL */}
+              {email && (
+                <a
+                  href={`mailto:${email}`}
+                  className="
+                    flex
+                    min-w-0
+                    items-center
+                    gap-2
+                    no-underline
+
+                    lg:gap-1.5
+                  "
+                >
+                  <div
+                    className="
+                      flex
+                      h-8
+                      w-8
+                      shrink-0
+                      items-center
+                      justify-center
+                      rounded-[9px]
+                      bg-[#681F22]
+                      text-[#E2BA6E]
+
+                      lg:h-6
+                      lg:w-6
+                      lg:rounded-[7px]
+                    "
+                  >
+                    <Mail
+                      className="
+                        h-[15px]
+                        w-[15px]
+
+                        lg:h-3
+                        lg:w-3
+                      "
+                      strokeWidth={2}
+                    />
+                  </div>
+
+                  <span
+                    className="
+                      min-w-0
+                      [overflow-wrap:anywhere]
+                      text-[11px]
+                      font-medium
+                      leading-4
+                      text-[#444444]
+
+                      lg:text-[8.5px]
+                      lg:leading-3.5
+                    "
+                  >
+                    {email}
+                  </span>
+                </a>
+              )}
+
+              {/* PHONE */}
+              {phone && (
+                <a
+                  href={`tel:+91${phone}`}
+                  className="
+                    flex
+                    min-w-0
+                    items-center
+                    gap-2
+                    no-underline
+
+                    lg:gap-1.5
+                  "
+                >
+                  <div
+                    className="
+                      flex
+                      h-8
+                      w-8
+                      shrink-0
+                      items-center
+                      justify-center
+                      rounded-[9px]
+                      bg-[#681F22]
+                      text-[#E2BA6E]
+
+                      lg:h-6
+                      lg:w-6
+                      lg:rounded-[7px]
+                    "
+                  >
+                    <Phone
+                      className="
+                        h-[15px]
+                        w-[15px]
+
+                        lg:h-3
+                        lg:w-3
+                      "
+                      strokeWidth={2}
+                    />
+                  </div>
+
+                  <span
+                    className="
+                      min-w-0
+                      whitespace-nowrap
+                      text-[11px]
+                      font-medium
+                      leading-4
+                      text-[#444444]
+
+                      lg:text-[8.5px]
+                      lg:leading-3.5
+                    "
+                  >
+                    +91 {phone}
+                  </span>
+                </a>
+              )}
+
+              {/* ADDRESS */}
+              {address && (
+                <div
+                  className="
+                    flex
+                    min-w-0
+                    items-start
+                    gap-2
+
+                    lg:gap-1.5
+                  "
+                >
+                  <div
+                    className="
+                      mt-0.5
+                      flex
+                      h-8
+                      w-8
+                      shrink-0
+                      items-center
+                      justify-center
+                      rounded-[9px]
+                      bg-[#681F22]
+                      text-[#E2BA6E]
+
+                      lg:h-6
+                      lg:w-6
+                      lg:rounded-[7px]
+                    "
+                  >
+                    <MapPin
+                      className="
+                        h-[15px]
+                        w-[15px]
+
+                        lg:h-3
+                        lg:w-3
+                      "
+                      strokeWidth={2}
+                    />
+                  </div>
+
+                  <span
+                    className="
+                      min-w-0
+                      whitespace-pre-line
+                      [overflow-wrap:anywhere]
+                      text-[11px]
+                      font-medium
+                      leading-4
+                      text-[#444444]
+
+                      lg:text-[8.5px]
+                      lg:leading-3.5
+                    "
+                  >
+                    {address}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* RIGHT (3 ITEMS): BLOOD GROUP, EMERGENCY NUMBER, WEBSITE */}
+            <div className="min-w-0 space-y-3.5 border-l border-[#e6ddd2] pl-2 lg:space-y-2.5 lg:pl-2">
+              {bloodGroup && (
+                <div className="flex min-w-0 items-start gap-1.5">
+                  <div
+                    className="
+                      mt-0.5
+                      flex
+                      h-8
+                      w-8
+                      shrink-0
+                      items-center
+                      justify-center
+                      rounded-[9px]
+                      bg-[#681F22]
+                      text-[#E2BA6E]
+
+                      lg:h-6
+                      lg:w-6
+                      lg:rounded-[7px]
+                    "
+                  >
+                    <Droplets
+                      className="h-[15px] w-[15px] lg:h-3 lg:w-3"
+                      strokeWidth={2}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
+                      Blood
+                    </p>
+                    <p className="whitespace-nowrap text-[11px] font-bold leading-4 text-[#444444] lg:text-[8.5px] lg:leading-3.5">
+                      {bloodGroup}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {emergencyNumber && (
+                <a
+                  href={`tel:+91${emergencyNumber}`}
+                  className="flex min-w-0 items-start gap-1.5 no-underline"
+                >
+                  <div
+                    className="
+                      mt-0.5
+                      flex
+                      h-8
+                      w-8
+                      shrink-0
+                      items-center
+                      justify-center
+                      rounded-[9px]
+                      bg-[#681F22]
+                      text-[#E2BA6E]
+
+                      lg:h-6
+                      lg:w-6
+                      lg:rounded-[7px]
+                    "
+                  >
+                    <PhoneCall
+                      className="h-[15px] w-[15px] lg:h-3 lg:w-3"
+                      strokeWidth={2}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
+                      Emergency
+                    </p>
+                    <p className="whitespace-nowrap text-[10.5px] font-semibold leading-4 text-[#444444] lg:text-[8px] lg:leading-3.5">
+                      +91 {emergencyNumber}
+                    </p>
+                  </div>
+                </a>
+              )}
+
+              {/* WEBSITE */}
+              <a
+                href={COMPANY_WEBSITE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="
+                  flex
+                  min-w-0
+                  items-start
+                  gap-1.5
+                  no-underline
+                "
+              >
+                <div
+                  className="
+                    mt-0.5
+                    flex
+                    h-8
+                    w-8
+                    shrink-0
+                    items-center
+                    justify-center
+                    rounded-[9px]
+                    bg-[#681F22]
+                    text-[#E2BA6E]
+
+                    lg:h-6
+                    lg:w-6
+                    lg:rounded-[7px]
+                  "
+                >
+                  <Globe
+                    className="
+                      h-[15px]
+                      w-[15px]
+
+                      lg:h-3
+                      lg:w-3
+                    "
+                    strokeWidth={2}
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <p className="text-[9px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
+                    Website
+                  </p>
+                  <span
+                    className="
+                      block
+                      whitespace-nowrap
+                      text-[10.5px]
+                      font-medium
+                      leading-4
+                      text-[#444444]
+
+                      lg:text-[7.5px]
+                      lg:leading-3.5
+                    "
+                  >
+                    {website}
+                  </span>
+                </div>
+              </a>
+            </div>
+          </div>
+
+          {/* =================================================
+              BOTTOM DECORATION
+              ================================================= */}
+
+          <div
+            className="
+              mt-5
+              flex
+              items-center
+              gap-3
+
+              lg:mt-3
+              lg:gap-2
+            "
+          >
+            <div className="h-px flex-1 bg-[#ddd3c8]" />
+
+            <div
+              className="
+                h-1.5
+                w-1.5
+                rotate-45
+                bg-[#E2BA6E]
+
+                lg:h-1
+                lg:w-1
+              "
+            />
+
+            <div className="h-px flex-1 bg-[#ddd3c8]" />
+          </div>
+        </div>
+
+        {/* =====================================================
+            BOTTOM BRAND STRIP
+            ===================================================== */}
+
+        <div
+          className="
+            bg-[#681F22]
+            px-4
+            py-2.5
+            text-center
+
+            lg:px-3
+            lg:py-1.5
+          "
+        >
+          <p
+            className="
+              text-[8px]
+              font-bold
+              uppercase
+              tracking-[2px]
+              text-[#E2BA6E]
+
+              lg:text-[6px]
+              lg:tracking-[1.5px]
+            "
+          >
+            Aaryans Group of Companies
           </p>
         </div>
       </div>
 
       {/* =====================================================
-          CONTACT INFORMATION
+          FULL-SIZE SENIOR-STYLE ACTION BUTTONS
           ===================================================== */}
 
-      <div
-        className="
-          bg-[#FAF8F5]
-          px-4
-          py-5
+      {hasActions && (
+        <div className="mt-4 space-y-2.5">
+          {(onDownload || onShare) && (
+            <div className="grid grid-cols-2 gap-2.5">
+              {onDownload && (
+                <button
+                  type="button"
+                  onClick={onDownload}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#491418] bg-[#5B1B20] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:border-[#6e2127] hover:bg-[#732328] focus:outline-none focus:ring-2 focus:ring-[#5B1B20]/30 active:scale-[0.99]"
+                >
+                  <Download className="h-4 w-4 shrink-0 text-[#E2BA6E]" />
+                  <span>Download Card</span>
+                </button>
+              )}
 
-          lg:px-3
-          lg:py-3.5
-        "
-      >
-        <div
-          className="
-            space-y-4
-
-            lg:space-y-2.5
-          "
-        >
-          {/* =================================================
-              EMAIL
-              ================================================= */}
-
-          {card.email && (
-            <a
-              href={`mailto:${card.email}`}
-              className="
-                flex
-                items-center
-                gap-3
-                no-underline
-
-                lg:gap-2
-              "
-            >
-              {/* EMAIL ICON */}
-
-              <div
-                className="
-                  flex
-                  h-8
-                  w-8
-                  shrink-0
-                  items-center
-                  justify-center
-                  rounded-[9px]
-                  bg-[#681F22]
-                  text-[#E2BA6E]
-
-                  lg:h-6
-                  lg:w-6
-                  lg:rounded-[7px]
-                "
-              >
-                <Mail
-                  className="
-                    h-[15px]
-                    w-[15px]
-
-                    lg:h-3
-                    lg:w-3
-                  "
-                  strokeWidth={2}
-                />
-              </div>
-
-              {/* EMAIL */}
-
-              <span
-                className="
-                  min-w-0
-                  break-all
-                  text-[12px]
-                  font-medium
-                  leading-5
-                  text-[#444444]
-
-                  lg:text-[9px]
-                  lg:leading-4
-                "
-              >
-                {card.email}
-              </span>
-            </a>
-          )}
-
-          {/* =================================================
-              PHONE
-              ================================================= */}
-
-          {card.phone && (
-            <a
-              href={`tel:+91${card.phone}`}
-              className="
-                flex
-                items-center
-                gap-3
-                no-underline
-
-                lg:gap-2
-              "
-            >
-              {/* PHONE ICON */}
-
-              <div
-                className="
-                  flex
-                  h-8
-                  w-8
-                  shrink-0
-                  items-center
-                  justify-center
-                  rounded-[9px]
-                  bg-[#681F22]
-                  text-[#E2BA6E]
-
-                  lg:h-6
-                  lg:w-6
-                  lg:rounded-[7px]
-                "
-              >
-                <Phone
-                  className="
-                    h-[15px]
-                    w-[15px]
-
-                    lg:h-3
-                    lg:w-3
-                  "
-                  strokeWidth={2}
-                />
-              </div>
-
-              {/* PHONE */}
-
-              <span
-                className="
-                  text-[13px]
-                  font-medium
-                  leading-5
-                  text-[#444444]
-
-                  lg:text-[9px]
-                  lg:leading-4
-                "
-              >
-                +91 {card.phone}
-              </span>
-            </a>
-          )}
-
-          {/* =================================================
-              ADDRESS
-              ================================================= */}
-
-          {card.address && (
-            <div
-              className="
-                flex
-                items-start
-                gap-3
-
-                lg:gap-2
-              "
-            >
-              {/* LOCATION ICON */}
-
-              <div
-                className="
-                  mt-0.5
-                  flex
-                  h-8
-                  w-8
-                  shrink-0
-                  items-center
-                  justify-center
-                  rounded-[9px]
-                  bg-[#681F22]
-                  text-[#E2BA6E]
-
-                  lg:h-6
-                  lg:w-6
-                  lg:rounded-[7px]
-                "
-              >
-                <MapPin
-                  className="
-                    h-[15px]
-                    w-[15px]
-
-                    lg:h-3
-                    lg:w-3
-                  "
-                  strokeWidth={2}
-                />
-              </div>
-
-              {/* ADDRESS */}
-
-              <span
-                className="
-                  min-w-0
-                  whitespace-pre-line
-                  text-[12px]
-                  font-medium
-                  leading-5
-                  text-[#444444]
-
-                  lg:text-[9px]
-                  lg:leading-4
-                "
-              >
-                {card.address}
-              </span>
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={onShare}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d6c7b7] bg-white px-4 py-2.5 text-xs font-semibold text-[#5B1B20] shadow-xs transition hover:border-[#5B1B20]/40 hover:bg-[#faf5ee] focus:outline-none focus:ring-2 focus:ring-[#5B1B20]/20 active:scale-[0.99]"
+                >
+                  <Share2 className="h-4 w-4 shrink-0" />
+                  <span>Share</span>
+                </button>
+              )}
             </div>
           )}
 
-          {/* =================================================
-              WEBSITE
-              ================================================= */}
-
-          <a
-            href={COMPANY_WEBSITE_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="
-              flex
-              items-center
-              gap-3
-              no-underline
-
-              lg:gap-2
-            "
-          >
-            {/* WEBSITE ICON */}
-
-            <div
-              className="
-                flex
-                h-8
-                w-8
-                shrink-0
-                items-center
-                justify-center
-                rounded-[9px]
-                bg-[#681F22]
-                text-[#E2BA6E]
-
-                lg:h-6
-                lg:w-6
-                lg:rounded-[7px]
-              "
+          {onSaveContact && (
+            <button
+              type="button"
+              onClick={onSaveContact}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#cfa24c]/70 bg-[#E2BA6E] px-4 py-2.5 text-xs font-bold text-[#4a1418] shadow-xs transition hover:border-[#be903b] hover:bg-[#d7ad5c] focus:outline-none focus:ring-2 focus:ring-[#E2BA6E]/40 active:scale-[0.99]"
             >
-              <Globe
-                className="
-                  h-[15px]
-                  w-[15px]
-
-                  lg:h-3
-                  lg:w-3
-                "
-                strokeWidth={2}
-              />
-            </div>
-
-            {/* WEBSITE */}
-
-            <span
-              className="
-                text-[12px]
-                font-medium
-                leading-5
-                text-[#444444]
-
-                lg:text-[9px]
-                lg:leading-4
-              "
-            >
-              {COMPANY_WEBSITE}
-            </span>
-          </a>
+              <UserPlus className="h-4 w-4 shrink-0" />
+              <span>Save Contact</span>
+            </button>
+          )}
         </div>
-
-        {/* =================================================
-            BOTTOM DECORATION
-            ================================================= */}
-
-        <div
-          className="
-            mt-5
-            flex
-            items-center
-            gap-3
-
-            lg:mt-3
-            lg:gap-2
-          "
-        >
-          <div className="h-px flex-1 bg-[#ddd3c8]" />
-
-          <div
-            className="
-              h-1.5
-              w-1.5
-              rotate-45
-              bg-[#E2BA6E]
-
-              lg:h-1
-              lg:w-1
-            "
-          />
-
-          <div className="h-px flex-1 bg-[#ddd3c8]" />
-        </div>
-      </div>
-
-      {/* =====================================================
-          BOTTOM BRAND STRIP
-          ===================================================== */}
-
-      <div
-        className="
-          bg-[#681F22]
-          px-4
-          py-2.5
-          text-center
-
-          lg:px-3
-          lg:py-1.5
-        "
-      >
-        <p
-          className="
-            text-[8px]
-            font-bold
-            uppercase
-            tracking-[2px]
-            text-[#E2BA6E]
-
-            lg:text-[6px]
-            lg:tracking-[1.5px]
-          "
-        >
-          Aaryans Group of Companies
-        </p>
-      </div>
+      )}
     </div>
   );
 }

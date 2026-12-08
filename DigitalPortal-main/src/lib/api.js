@@ -19,6 +19,17 @@ export async function loginAdmin(username, password) {
   return data;
 }
 
+export async function verifyAdminOtp(pendingToken, otp) {
+  const res = await fetch(`${API_URL}/api/admin/verify-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pendingToken, otp }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "OTP verification failed");
+  return data;
+}
+
 export async function updateAdminCredentials(username, password) {
   const res = await fetch(`${API_URL}/api/admin/credentials`, {
     method: "PUT",
@@ -61,6 +72,17 @@ export async function updateCardApi(id, card) {
   return data;
 }
 
+export async function updateCardStatusApi(id, status) {
+  const res = await fetch(`${API_URL}/api/cards/${id}/status`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ status }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to update card status");
+  return data;
+}
+
 export async function deleteCardApi(id) {
   const res = await fetch(`${API_URL}/api/cards/${id}`, {
     method: "DELETE",
@@ -68,6 +90,17 @@ export async function deleteCardApi(id) {
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.message || "Failed to delete card");
+  return data;
+}
+
+export async function submitPublicCard(card) {
+  const res = await fetch(`${API_URL}/api/public/cards`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(card),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to submit card");
   return data;
 }
 
