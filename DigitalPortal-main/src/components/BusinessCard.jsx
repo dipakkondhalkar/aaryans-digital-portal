@@ -37,13 +37,13 @@ export default function BusinessCard({
   const hasActions = Boolean(onDownload || onShare || onSaveContact);
 
   return (
-    <div className="w-full max-w-[330px] lg:max-w-[265px]">
+    <div className="w-full max-w-[385px] lg:max-w-[265px]">
       <div
         className="
           business-card-font
           w-full
           overflow-hidden
-          rounded-[20px]
+          rounded-none
           border
           border-[#ded5ca]
           bg-[#faf8f4]
@@ -216,52 +216,53 @@ export default function BusinessCard({
         </div>
 
         {/* =====================================================
-            CONTACT INFORMATION (3 LEFT + 3 RIGHT)
+            CONTACT INFORMATION (2 STRICT COLUMNS: LEFT + RIGHT)
             ===================================================== */}
 
         <div
           className="
             bg-[#FAF8F5]
-            px-3.5
+            px-3
             py-5
 
             lg:px-2.5
             lg:py-3.5
           "
         >
-          <div className="grid min-w-0 grid-cols-[0.95fr_1.15fr] items-start gap-2.5 lg:gap-2">
-            {/* LEFT (3 ITEMS): EMAIL, PHONE, ADDRESS */}
+          <div className="grid min-w-0 grid-cols-[1.08fr_1fr] items-start gap-2 lg:gap-2">
+            {/* LEFT COLUMN: EMAIL, PHONE, ADDRESS */}
             <div
               className="
                 min-w-0
                 space-y-3.5
+                pr-1
 
                 lg:space-y-2.5
+                lg:pr-0
               "
             >
-              {/* EMAIL */}
+              {/* EMAIL (wraps to next line only when long) */}
               {email && (
                 <a
                   href={`mailto:${email}`}
                   className="
                     flex
                     min-w-0
-                    items-center
-                    gap-2
+                    items-start
+                    gap-1.5
                     no-underline
-
-                    lg:gap-1.5
                   "
                 >
                   <div
                     className="
+                      mt-0.5
                       flex
-                      h-8
-                      w-8
+                      h-7
+                      w-7
                       shrink-0
                       items-center
                       justify-center
-                      rounded-[9px]
+                      rounded-[8px]
                       bg-[#681F22]
                       text-[#E2BA6E]
 
@@ -272,8 +273,8 @@ export default function BusinessCard({
                   >
                     <Mail
                       className="
-                        h-[15px]
-                        w-[15px]
+                        h-[13px]
+                        w-[13px]
 
                         lg:h-3
                         lg:w-3
@@ -285,10 +286,11 @@ export default function BusinessCard({
                   <span
                     className="
                       min-w-0
-                      [overflow-wrap:anywhere]
-                      text-[11px]
+                      flex-1
+                      break-words
+                      text-[10px]
                       font-medium
-                      leading-4
+                      leading-3.5
                       text-[#444444]
 
                       lg:text-[8.5px]
@@ -300,7 +302,7 @@ export default function BusinessCard({
                 </a>
               )}
 
-              {/* PHONE */}
+              {/* PHONE (single line inside left column) */}
               {phone && (
                 <a
                   href={`tel:+91${phone}`}
@@ -308,21 +310,19 @@ export default function BusinessCard({
                     flex
                     min-w-0
                     items-center
-                    gap-2
+                    gap-1.5
                     no-underline
-
-                    lg:gap-1.5
                   "
                 >
                   <div
                     className="
                       flex
-                      h-8
-                      w-8
+                      h-7
+                      w-7
                       shrink-0
                       items-center
                       justify-center
-                      rounded-[9px]
+                      rounded-[8px]
                       bg-[#681F22]
                       text-[#E2BA6E]
 
@@ -333,8 +333,8 @@ export default function BusinessCard({
                   >
                     <Phone
                       className="
-                        h-[15px]
-                        w-[15px]
+                        h-[13px]
+                        w-[13px]
 
                         lg:h-3
                         lg:w-3
@@ -347,13 +347,14 @@ export default function BusinessCard({
                     className="
                       min-w-0
                       whitespace-nowrap
-                      text-[11px]
+                      text-[10px]
                       font-medium
-                      leading-4
+                      leading-none
+                      tracking-[-0.2px]
                       text-[#444444]
 
                       lg:text-[8.5px]
-                      lg:leading-3.5
+                      lg:tracking-normal
                     "
                   >
                     +91 {phone}
@@ -361,28 +362,26 @@ export default function BusinessCard({
                 </a>
               )}
 
-              {/* ADDRESS */}
+              {/* ADDRESS (wraps to next line only when long) */}
               {address && (
                 <div
                   className="
                     flex
                     min-w-0
                     items-start
-                    gap-2
-
-                    lg:gap-1.5
+                    gap-1.5
                   "
                 >
                   <div
                     className="
                       mt-0.5
                       flex
-                      h-8
-                      w-8
+                      h-7
+                      w-7
                       shrink-0
                       items-center
                       justify-center
-                      rounded-[9px]
+                      rounded-[8px]
                       bg-[#681F22]
                       text-[#E2BA6E]
 
@@ -393,8 +392,8 @@ export default function BusinessCard({
                   >
                     <MapPin
                       className="
-                        h-[15px]
-                        w-[15px]
+                        h-[13px]
+                        w-[13px]
 
                         lg:h-3
                         lg:w-3
@@ -406,11 +405,12 @@ export default function BusinessCard({
                   <span
                     className="
                       min-w-0
+                      flex-1
                       whitespace-pre-line
-                      [overflow-wrap:anywhere]
-                      text-[11px]
+                      break-words
+                      text-[10px]
                       font-medium
-                      leading-4
+                      leading-3.5
                       text-[#444444]
 
                       lg:text-[8.5px]
@@ -423,7 +423,7 @@ export default function BusinessCard({
               )}
             </div>
 
-            {/* RIGHT (3 ITEMS): BLOOD GROUP, EMERGENCY NUMBER, WEBSITE */}
+            {/* RIGHT COLUMN: BLOOD GROUP, EMERGENCY NUMBER, WEBSITE */}
             <div className="min-w-0 space-y-3.5 border-l border-[#e6ddd2] pl-2 lg:space-y-2.5 lg:pl-2">
               {bloodGroup && (
                 <div className="flex min-w-0 items-start gap-1.5">
@@ -431,12 +431,12 @@ export default function BusinessCard({
                     className="
                       mt-0.5
                       flex
-                      h-8
-                      w-8
+                      h-7
+                      w-7
                       shrink-0
                       items-center
                       justify-center
-                      rounded-[9px]
+                      rounded-[8px]
                       bg-[#681F22]
                       text-[#E2BA6E]
 
@@ -446,15 +446,15 @@ export default function BusinessCard({
                     "
                   >
                     <Droplets
-                      className="h-[15px] w-[15px] lg:h-3 lg:w-3"
+                      className="h-[13px] w-[13px] lg:h-3 lg:w-3"
                       strokeWidth={2}
                     />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[9px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
+                    <p className="text-[8px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
                       Blood
                     </p>
-                    <p className="whitespace-nowrap text-[11px] font-bold leading-4 text-[#444444] lg:text-[8.5px] lg:leading-3.5">
+                    <p className="whitespace-nowrap text-[10px] font-bold leading-3.5 text-[#444444] lg:text-[8.5px] lg:leading-3.5">
                       {bloodGroup}
                     </p>
                   </div>
@@ -470,12 +470,12 @@ export default function BusinessCard({
                     className="
                       mt-0.5
                       flex
-                      h-8
-                      w-8
+                      h-7
+                      w-7
                       shrink-0
                       items-center
                       justify-center
-                      rounded-[9px]
+                      rounded-[8px]
                       bg-[#681F22]
                       text-[#E2BA6E]
 
@@ -485,15 +485,15 @@ export default function BusinessCard({
                     "
                   >
                     <PhoneCall
-                      className="h-[15px] w-[15px] lg:h-3 lg:w-3"
+                      className="h-[13px] w-[13px] lg:h-3 lg:w-3"
                       strokeWidth={2}
                     />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[9px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
+                    <p className="text-[8px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
                       Emergency
                     </p>
-                    <p className="whitespace-nowrap text-[10.5px] font-semibold leading-4 text-[#444444] lg:text-[8px] lg:leading-3.5">
+                    <p className="whitespace-nowrap text-[10px] font-semibold leading-3.5 tracking-[-0.2px] text-[#444444] lg:text-[8px] lg:leading-3.5 lg:tracking-normal">
                       +91 {emergencyNumber}
                     </p>
                   </div>
@@ -517,12 +517,12 @@ export default function BusinessCard({
                   className="
                     mt-0.5
                     flex
-                    h-8
-                    w-8
+                    h-7
+                    w-7
                     shrink-0
                     items-center
                     justify-center
-                    rounded-[9px]
+                    rounded-[8px]
                     bg-[#681F22]
                     text-[#E2BA6E]
 
@@ -533,8 +533,8 @@ export default function BusinessCard({
                 >
                   <Globe
                     className="
-                      h-[15px]
-                      w-[15px]
+                      h-[13px]
+                      w-[13px]
 
                       lg:h-3
                       lg:w-3
@@ -544,16 +544,16 @@ export default function BusinessCard({
                 </div>
 
                 <div className="min-w-0">
-                  <p className="text-[9px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
+                  <p className="text-[8px] font-bold uppercase text-[#681F22]/70 lg:text-[7px]">
                     Website
                   </p>
                   <span
                     className="
                       block
                       whitespace-nowrap
-                      text-[10.5px]
+                      text-[10px]
                       font-medium
-                      leading-4
+                      leading-3.5
                       text-[#444444]
 
                       lg:text-[7.5px]

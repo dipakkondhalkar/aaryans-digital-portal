@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from "react";
 import AdminHeader from "../components/AdminHeader";
 import CardForm from "../components/CardForm";
 import CardDatabase from "../components/CardDatabase";
-import QRModal from "../components/QRModal";
 import ViewCardModal from "../components/ViewCardModal";
 import EditCardModal from "../components/EditCardModal";
 import CredentialsModal from "../components/CredentialsModal";
@@ -28,7 +27,6 @@ export default function Dashboard({
   setAdminCreds,
   onLogout,
 }) {
-  const [generatedCard, setGeneratedCard] = useState(null);
   const [viewCard, setViewCard] = useState(null);
   const [editingCard, setEditingCard] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -84,10 +82,11 @@ export default function Dashboard({
     setIsMutating(true);
     try {
       const saved = await createCardApi(newCard);
-      setCards((previous) => [saved, ...previous]);
-      setGeneratedCard(saved);
+      setCards((previous) => [saved || newCard, ...previous]);
+      showSuccess("Form filled successfully!");
     } catch (err) {
       showSuccess(err.message);
+      throw err;
     } finally {
       setIsMutating(false);
     }
@@ -197,7 +196,6 @@ export default function Dashboard({
         </div>
       </div>
 
-      <QRModal card={generatedCard} onClose={() => setGeneratedCard(null)} />
       <ViewCardModal card={viewCard} onClose={() => setViewCard(null)} />
 
       {editingCard && (

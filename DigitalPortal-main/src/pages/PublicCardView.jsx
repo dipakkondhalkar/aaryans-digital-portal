@@ -4,7 +4,7 @@ import { Download, Share2 } from "lucide-react";
 
 import BusinessCard from "../components/BusinessCard";
 import { downloadVCard } from "../utils/card";
-import { STORAGE_KEYS } from "../config";
+import { STORAGE_KEYS, COMPANY_NAME, COMPANY_WEBSITE } from "../config";
 import { fetchPublicCard } from "../lib/api";
 import aaryansLogo from "../assets/image.png";
 
@@ -35,7 +35,14 @@ const loadImage = (src) => {
 };
 
 const roundedRect = (ctx, x, y, width, height, radius) => {
-  const r = Math.min(radius, width / 2, height / 2);
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+
+  if (r === 0) {
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.closePath();
+    return;
+  }
 
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -50,31 +57,62 @@ const roundedRect = (ctx, x, y, width, height, radius) => {
   ctx.closePath();
 };
 
-const drawText = (ctx, text, x, y, maxWidth, lineHeight) => {
-  const words = String(text || "").split(" ");
-  let line = "";
-  const lines = [];
+const measureWrappedLines = (ctx, text, maxWidth) => {
+  const raw = String(text || "").trim();
+  if (!raw) return [];
 
-  for (let i = 0; i < words.length; i++) {
-    const testLine = line.length > 0 ? `${line} ${words[i]}` : words[i];
-    const metrics = ctx.measureText(testLine);
+  const paragraphs = raw.split(/\r?\n/);
+  const allLines = [];
 
-    if (metrics.width > maxWidth && line.length > 0) {
-      lines.push(line);
-      line = words[i];
-    } else {
-      line = testLine;
+  paragraphs.forEach((paragraph) => {
+    if (!paragraph.trim()) {
+      allLines.push("");
+      return;
     }
-  }
 
-  if (line) {
-    lines.push(line);
-  }
+    const words = paragraph.split(/\s+/);
+    let current = "";
 
-  lines.forEach((currentLine, index) => {
-    ctx.fillText(currentLine, x, y + index * lineHeight);
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        if (current) {
+          allLines.push(current);
+          current = "";
+        }
+        if (ctx.measureText(word).width <= maxWidth) {
+          current = word;
+        } else {
+          let chunk = "";
+          for (const ch of word) {
+            const nextChunk = chunk + ch;
+            if (ctx.measureText(nextChunk).width <= maxWidth) {
+              chunk = nextChunk;
+            } else {
+              if (chunk) allLines.push(chunk);
+              chunk = ch;
+            }
+          }
+          current = chunk;
+        }
+      }
+    }
+
+    if (current) {
+      allLines.push(current);
+    }
   });
 
+  return allLines;
+};
+
+const drawLinesBlock = (ctx, lines, x, startY, lineHeight, align = "left") => {
+  ctx.textAlign = align;
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, x, startY + idx * lineHeight);
+  });
   return lines.length;
 };
 
@@ -345,6 +383,7 @@ export default function PublicCardView() {
       bloodGroup: sourceCard?.bloodGroup || sourceCard?.blood_group || "",
       emergencyNumber:
         sourceCard?.emergencyNumber || sourceCard?.emergency_number || "",
+      website: sourceCard?.website || COMPANY_WEBSITE || "www.aaryans.group",
     };
   };
 
@@ -360,9 +399,183 @@ export default function PublicCardView() {
   const createCardImage = async () => {
     const fields = getNormalizedFields(card);
 
-    const width = 560;
-    const height = 940;
+    // Sleek standard vertical card width (460px -> 920px at 2x)
+    const width = 460;
     const scale = 2;
+
+    const measureCanvas = document.createElement("canvas");
+    const mCtx = measureCanvas.getContext("2d");
+
+    // Measure white name box height dynamically
+    const nameBoxTop = 198;
+    const nameMaxWidth = width - 116;
+    const nameLineHeight = 32;
+    const titleMaxWidth = width - 120;
+    const titleLineHeight = 22;
+
+    mCtx.font = `800 26px ${CARD_FONT}`;
+    const nameLines = measureWrappedLines(
+      mCtx,
+      String(fields.fullName || "").toUpperCase(),
+      nameMaxWidth,
+    );
+    const effectiveNameLines = Math.max(1, nameLines.length);
+
+    mCtx.font = `500 17px ${CARD_FONT}`;
+    const titleLines = fields.title
+      ? measureWrappedLines(mCtx, fields.title, titleMaxWidth)
+      : [];
+    const effectiveTitleLines = titleLines.length;
+
+    const nameBoxHeight =
+      22 +
+      effectiveNameLines * nameLineHeight +
+      14 +
+      3 +
+      (effectiveTitleLines > 0
+        ? 12 + effectiveTitleLines * titleLineHeight
+        : 0) +
+      20;
+
+    const maroonBottomY = nameBoxTop + nameBoxHeight + 24;
+    const detailsTopY = maroonBottomY + 26;
+
+    // Two-column layout measurement fitted to 460px card width
+    const leftX = 24;
+    const leftBadgeSize = 32;
+    const leftGap = 8;
+    const leftTextX = leftX + leftBadgeSize + leftGap;
+
+    const dividerX = 232;
+    const leftTextWidth = Math.max(80, dividerX - 10 - leftTextX);
+
+    const rightX = dividerX + 12;
+    const rightBadgeSize = 30;
+    const rightGap = 8;
+    const rightTextX = rightX + rightBadgeSize + rightGap;
+    const rightTextWidth = Math.max(80, width - 22 - rightTextX);
+
+    const leftLineHeight = 17.5;
+    const leftRowSpacing = 14;
+    const leftItems = [];
+
+    mCtx.font = `500 13.5px ${CARD_FONT}`;
+    if (fields.email) {
+      const lines = measureWrappedLines(mCtx, fields.email, leftTextWidth);
+      leftItems.push({
+        iconType: "mail",
+        lines,
+        font: `500 13.5px ${CARD_FONT}`,
+        height: Math.max(leftBadgeSize, lines.length * leftLineHeight + 4),
+      });
+    }
+
+    mCtx.font = `600 14px ${CARD_FONT}`;
+    if (fields.phone) {
+      const lines = measureWrappedLines(
+        mCtx,
+        `+91 ${fields.phone}`,
+        leftTextWidth,
+      );
+      leftItems.push({
+        iconType: "phone",
+        lines,
+        font: `600 14px ${CARD_FONT}`,
+        height: Math.max(leftBadgeSize, lines.length * leftLineHeight + 4),
+      });
+    }
+
+    mCtx.font = `500 13.5px ${CARD_FONT}`;
+    if (fields.address) {
+      const lines = measureWrappedLines(mCtx, fields.address, leftTextWidth);
+      leftItems.push({
+        iconType: "pin",
+        lines,
+        font: `500 13.5px ${CARD_FONT}`,
+        height: Math.max(leftBadgeSize, lines.length * leftLineHeight + 4),
+      });
+    }
+
+    const totalLeftHeight =
+      leftItems.length > 0
+        ? leftItems.reduce((acc, item) => acc + item.height, 0) +
+          (leftItems.length - 1) * leftRowSpacing
+        : 0;
+
+    const rightLabelHeight = 13;
+    const rightLineHeight = 17;
+    const rightRowSpacing = 14;
+    const rightItems = [];
+
+    if (fields.bloodGroup) {
+      mCtx.font = `700 14px ${CARD_FONT}`;
+      const lines = measureWrappedLines(
+        mCtx,
+        fields.bloodGroup,
+        rightTextWidth,
+      );
+      rightItems.push({
+        iconType: "blood",
+        label: "BLOOD",
+        lines,
+        font: `700 14px ${CARD_FONT}`,
+        height: Math.max(
+          rightBadgeSize,
+          rightLabelHeight + lines.length * rightLineHeight + 4,
+        ),
+      });
+    }
+
+    if (fields.emergencyNumber) {
+      mCtx.font = `700 13.5px ${CARD_FONT}`;
+      const lines = measureWrappedLines(
+        mCtx,
+        `+91 ${fields.emergencyNumber}`,
+        rightTextWidth,
+      );
+      rightItems.push({
+        iconType: "emergency",
+        label: "EMERGENCY",
+        lines,
+        font: `700 13.5px ${CARD_FONT}`,
+        height: Math.max(
+          rightBadgeSize,
+          rightLabelHeight + lines.length * rightLineHeight + 4,
+        ),
+      });
+    }
+
+    mCtx.font = `500 13px ${CARD_FONT}`;
+    const websiteLines = measureWrappedLines(
+      mCtx,
+      fields.website,
+      rightTextWidth,
+    );
+    rightItems.push({
+      iconType: "globe",
+      label: "WEBSITE",
+      lines: websiteLines,
+      font: `500 13px ${CARD_FONT}`,
+      height: Math.max(
+        rightBadgeSize,
+        rightLabelHeight + websiteLines.length * rightLineHeight + 4,
+      ),
+    });
+
+    const totalRightHeight =
+      rightItems.length > 0
+        ? rightItems.reduce((acc, item) => acc + item.height, 0) +
+          (rightItems.length - 1) * rightRowSpacing
+        : 0;
+
+    const contentBlockHeight = Math.max(
+      totalLeftHeight,
+      totalRightHeight,
+      leftBadgeSize,
+    );
+    const bottomRuleY = detailsTopY + contentBlockHeight + 22;
+    const footerH = 36;
+    const height = bottomRuleY + 18 + footerH;
 
     const canvas = document.createElement("canvas");
     canvas.width = width * scale;
@@ -371,52 +584,8 @@ export default function PublicCardView() {
     const ctx = canvas.getContext("2d");
     ctx.scale(scale, scale);
 
-    const drawWrappedAnywhere = (text, x, y, maxWidth, lineHeight) => {
-      const raw = String(text || "").trim();
-      if (!raw) return 0;
-
-      const words = raw.split(/\s+/);
-      const lines = [];
-      let current = "";
-
-      for (const word of words) {
-        const candidate = current ? `${current} ${word}` : word;
-        if (ctx.measureText(candidate).width <= maxWidth) {
-          current = candidate;
-        } else {
-          if (current) {
-            lines.push(current);
-            current = "";
-          }
-          if (ctx.measureText(word).width <= maxWidth) {
-            current = word;
-          } else {
-            let chunk = "";
-            for (const ch of word) {
-              const nextChunk = chunk + ch;
-              if (ctx.measureText(nextChunk).width <= maxWidth) {
-                chunk = nextChunk;
-              } else {
-                if (chunk) lines.push(chunk);
-                chunk = ch;
-              }
-            }
-            current = chunk;
-          }
-        }
-      }
-
-      if (current) lines.push(current);
-
-      lines.forEach((line, idx) => {
-        ctx.fillText(line, x, y + idx * lineHeight);
-      });
-
-      return lines.length;
-    };
-
     ctx.save();
-    roundedRect(ctx, 0, 0, width, height, 34);
+    roundedRect(ctx, 0, 0, width, height, 0);
     ctx.clip();
 
     // Base card background
@@ -424,14 +593,13 @@ export default function PublicCardView() {
     ctx.fillRect(0, 0, width, height);
 
     // Top maroon brand block
-    const maroonBottomY = 468;
     ctx.fillStyle = "#681F22";
     ctx.fillRect(0, 0, width, maroonBottomY);
 
     try {
       const logo = await loadImage(aaryansLogo);
-      const maxLogoWidth = 230;
-      const maxLogoHeight = 88;
+      const maxLogoWidth = 200;
+      const maxLogoHeight = 80;
       const ratio = Math.min(
         maxLogoWidth / logo.width,
         maxLogoHeight / logo.height,
@@ -441,25 +609,25 @@ export default function PublicCardView() {
       const logoWidth = logo.width * ratio;
       const logoHeight = logo.height * ratio;
 
-      ctx.drawImage(logo, (width - logoWidth) / 2, 42, logoWidth, logoHeight);
+      ctx.drawImage(logo, (width - logoWidth) / 2, 36, logoWidth, logoHeight);
     } catch (logoError) {
       console.error("Canvas logo error:", logoError);
     }
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#E2BA6E";
-    ctx.font = `700 20px ${CARD_FONT}`;
-    ctx.fillText("Aaryans Group of Companies", width / 2, 162);
+    ctx.font = `700 18px ${CARD_FONT}`;
+    ctx.fillText(COMPANY_NAME || "Aaryans Group of Companies", width / 2, 148);
 
     // Top gold divider with small center diamond
-    const topDividerY = 184;
+    const topDividerY = 170;
     ctx.strokeStyle = "rgba(226, 186, 110, 0.65)";
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(width / 2 - 64, topDividerY);
-    ctx.lineTo(width / 2 - 14, topDividerY);
-    ctx.moveTo(width / 2 + 14, topDividerY);
-    ctx.lineTo(width / 2 + 64, topDividerY);
+    ctx.moveTo(width / 2 - 56, topDividerY);
+    ctx.lineTo(width / 2 - 12, topDividerY);
+    ctx.moveTo(width / 2 + 12, topDividerY);
+    ctx.lineTo(width / 2 + 56, topDividerY);
     ctx.stroke();
 
     ctx.fillStyle = "#E2BA6E";
@@ -473,145 +641,120 @@ export default function PublicCardView() {
     ctx.shadowColor = "rgba(0,0,0,0.16)";
     ctx.shadowBlur = 16;
 
-    roundedRect(ctx, 56, 206, width - 112, 224, 26);
+    roundedRect(ctx, 44, nameBoxTop, width - 88, nameBoxHeight, 24);
     ctx.fillStyle = "#FFFFFF";
     ctx.fill();
 
     ctx.shadowColor = "transparent";
 
     ctx.fillStyle = "#681F22";
-    ctx.font = `800 31px ${CARD_FONT}`;
-    ctx.textAlign = "center";
-
-    const nameCount = drawText(
+    ctx.font = `800 26px ${CARD_FONT}`;
+    const nameStartY = nameBoxTop + 22 + 22;
+    drawLinesBlock(
       ctx,
-      String(fields.fullName || "").toUpperCase(),
+      nameLines.length > 0 ? nameLines : [""],
       width / 2,
-      274,
-      width - 150,
-      36,
+      nameStartY,
+      nameLineHeight,
+      "center",
     );
 
-    const nameBottomY = 274 + Math.max(1, nameCount - 1) * 36;
-
-    // Small gold bar inside white box
+    const goldLineY =
+      nameBoxTop + 22 + effectiveNameLines * nameLineHeight + 14;
     ctx.fillStyle = "#E2BA6E";
-    roundedRect(ctx, width / 2 - 26, nameBottomY + 18, 52, 3, 1.5);
+    roundedRect(ctx, width / 2 - 24, goldLineY, 48, 3, 1.5);
     ctx.fill();
 
-    ctx.fillStyle = "#4A4A4A";
-    ctx.font = `500 20px ${CARD_FONT}`;
-    drawText(
-      ctx,
-      fields.title || "",
-      width / 2,
-      nameBottomY + 52,
-      width - 150,
-      25,
-    );
+    if (effectiveTitleLines > 0) {
+      ctx.fillStyle = "#4A4A4A";
+      ctx.font = `500 17px ${CARD_FONT}`;
+      drawLinesBlock(
+        ctx,
+        titleLines,
+        width / 2,
+        goldLineY + 12 + 15,
+        titleLineHeight,
+        "center",
+      );
+    }
 
     // LEFT COLUMN (3 ITEMS: EMAIL, PHONE, ADDRESS)
-    const leftX = 36;
-    const leftTextX = leftX + 46;
-    const leftTextWidth = 192;
-    let leftY = 524;
-
-    const drawLeftRow = (iconType, text, isPhone = false) => {
-      roundedRect(ctx, leftX, leftY - 16, 36, 36, 9);
+    let leftCursorY = detailsTopY;
+    leftItems.forEach((item) => {
+      roundedRect(ctx, leftX, leftCursorY, leftBadgeSize, leftBadgeSize, 8);
       ctx.fillStyle = "#681F22";
       ctx.fill();
 
-      drawVectorIcon(ctx, iconType, leftX + 18, leftY + 2, 16, "#F8F3EC");
-
-      ctx.fillStyle = "#444444";
-      ctx.font = isPhone ? `600 15.5px ${CARD_FONT}` : `500 15px ${CARD_FONT}`;
-      ctx.textAlign = "left";
-
-      const linesCount = drawWrappedAnywhere(
-        text,
-        leftTextX,
-        leftY + 4,
-        leftTextWidth,
-        19,
+      drawVectorIcon(
+        ctx,
+        item.iconType,
+        leftX + leftBadgeSize / 2,
+        leftCursorY + leftBadgeSize / 2,
+        14.5,
+        "#F8F3EC",
       );
 
-      leftY += Math.max(66, linesCount * 19 + 24);
-    };
+      ctx.fillStyle = "#444444";
+      ctx.font = item.font;
+      drawLinesBlock(
+        ctx,
+        item.lines,
+        leftTextX,
+        leftCursorY + 14,
+        leftLineHeight,
+        "left",
+      );
 
-    if (fields.email) {
-      drawLeftRow("mail", fields.email, false);
-    }
-
-    if (fields.phone) {
-      drawLeftRow("phone", `+91 ${fields.phone}`, true);
-    }
-
-    if (fields.address) {
-      drawLeftRow("pin", fields.address, false);
-    }
+      leftCursorY += item.height + leftRowSpacing;
+    });
 
     // CENTER VERTICAL DIVIDER
-    const dividerX = 286;
     ctx.fillStyle = "#E6DDD2";
-    ctx.fillRect(dividerX, 508, 1.5, 315);
+    ctx.fillRect(dividerX, detailsTopY - 4, 1.5, contentBlockHeight + 8);
 
     // RIGHT COLUMN (3 ITEMS: BLOOD, EMERGENCY, WEBSITE)
-    const rightX = 304;
-    const rightTextX = rightX + 44;
-    const rightTextWidth = width - 32 - rightTextX;
-    let rightY = 524;
-
-    const drawRightLabeledRow = (iconType, label, value, boldValue = true) => {
-      roundedRect(ctx, rightX, rightY - 15, 34, 34, 9);
+    let rightCursorY = detailsTopY;
+    rightItems.forEach((item) => {
+      roundedRect(ctx, rightX, rightCursorY, rightBadgeSize, rightBadgeSize, 8);
       ctx.fillStyle = "#681F22";
       ctx.fill();
 
-      drawVectorIcon(ctx, iconType, rightX + 17, rightY + 2, 15, "#F8F3EC");
+      drawVectorIcon(
+        ctx,
+        item.iconType,
+        rightX + rightBadgeSize / 2,
+        rightCursorY + rightBadgeSize / 2,
+        14,
+        "#F8F3EC",
+      );
 
       ctx.textAlign = "left";
       ctx.fillStyle = "#681F22";
-      ctx.font = `700 11px ${CARD_FONT}`;
-      ctx.fillText(label, rightTextX, rightY - 3);
+      ctx.font = `700 10px ${CARD_FONT}`;
+      ctx.fillText(item.label, rightTextX, rightCursorY + 9);
 
       ctx.fillStyle = "#444444";
-      ctx.font = boldValue
-        ? `700 15.5px ${CARD_FONT}`
-        : `500 14.5px ${CARD_FONT}`;
-      const linesCount = drawWrappedAnywhere(
-        value,
+      ctx.font = item.font;
+      drawLinesBlock(
+        ctx,
+        item.lines,
         rightTextX,
-        rightY + 15,
-        rightTextWidth,
-        18,
+        rightCursorY + 24,
+        rightLineHeight,
+        "left",
       );
 
-      rightY += Math.max(76, linesCount * 18 + 34);
-    };
-
-    if (fields.bloodGroup) {
-      drawRightLabeledRow("blood", "BLOOD", fields.bloodGroup, true);
-    }
-
-    if (fields.emergencyNumber) {
-      drawRightLabeledRow(
-        "emergency",
-        "EMERGENCY",
-        `+91 ${fields.emergencyNumber}`,
-        true,
-      );
-    }
-
-    drawRightLabeledRow("globe", "WEBSITE", "www.aaryans.group", false);
+      rightCursorY += item.height + rightRowSpacing;
+    });
 
     // Bottom horizontal rule with small gold diamond
-    const bottomRuleY = 868;
     ctx.strokeStyle = "#DDD3C8";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(42, bottomRuleY);
-    ctx.lineTo(width / 2 - 14, bottomRuleY);
-    ctx.moveTo(width / 2 + 14, bottomRuleY);
-    ctx.lineTo(width - 42, bottomRuleY);
+    ctx.moveTo(32, bottomRuleY);
+    ctx.lineTo(width / 2 - 12, bottomRuleY);
+    ctx.moveTo(width / 2 + 12, bottomRuleY);
+    ctx.lineTo(width - 32, bottomRuleY);
     ctx.stroke();
 
     ctx.fillStyle = "#E2BA6E";
@@ -622,17 +765,16 @@ export default function PublicCardView() {
     ctx.restore();
 
     // Footer brand strip
-    const footerH = 38;
     ctx.fillStyle = "#681F22";
     ctx.fillRect(0, height - footerH, width, footerH);
 
     ctx.fillStyle = "#E2BA6E";
-    ctx.font = `700 11px ${CARD_FONT}`;
+    ctx.font = `700 10.5px ${CARD_FONT}`;
     ctx.textAlign = "center";
     ctx.fillText(
       "AARYANS GROUP OF COMPANIES",
       width / 2,
-      height - footerH / 2 + 4,
+      height - footerH / 2 + 3.5,
     );
 
     ctx.restore();
@@ -838,7 +980,7 @@ export default function PublicCardView() {
   return (
     <div className="min-h-screen bg-[#f7f0e5] px-3 py-4 sm:px-4 sm:py-8">
       <div className="mx-auto flex max-w-xl flex-col items-center">
-        <div className="flex w-full max-w-[275px] justify-center sm:max-w-[330px]">
+        <div className="flex w-full max-w-[325px] justify-center overflow-hidden rounded-none sm:max-w-[340px]">
           <BusinessCard card={card} />
         </div>
 
