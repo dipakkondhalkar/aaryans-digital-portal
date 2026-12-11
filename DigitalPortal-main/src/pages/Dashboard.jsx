@@ -154,10 +154,15 @@ export default function Dashboard({
       const updated = await updateAdminCredentials(
         creds.username,
         creds.password,
+        creds.recoveryEmail,
       );
-      setAdminCreds({ username: updated.username });
+      setAdminCreds((previous) => ({
+        ...previous,
+        username: updated.username,
+        recoveryEmail: updated.recoveryEmail ?? creds.recoveryEmail ?? "",
+      }));
       setShowSettings(false);
-      showSuccess("Admin credentials updated successfully!");
+      showSuccess("Admin credentials and recovery email updated!");
     } catch (err) {
       showSuccess(err.message);
     } finally {

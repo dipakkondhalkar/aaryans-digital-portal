@@ -9,16 +9,20 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
+  Mail,
 } from "lucide-react";
 
 import aaryansLogo from "../assets/image.png";
-import { loginAdmin, verifyAdminOtp } from "../lib/api";
+import { loginAdmin, sendAdminRecoveryOtp, verifyAdminOtp } from "../lib/api";
 
 export default function AdminLogin({ onLogin }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState("");
+  const [emailOtp, setEmailOtp] = useState("");
+  const [useEmailRecovery, setUseEmailRecovery] = useState(false);
+  const [sendingMail, setSendingMail] = useState(false);
   const [pendingToken, setPendingToken] = useState("");
   const [otpauthUrl, setOtpauthUrl] = useState("");
   const [manualKey, setManualKey] = useState("");
@@ -41,6 +45,8 @@ export default function AdminLogin({ onLogin }) {
         setOtpauthUrl(data.otpauthUrl || "");
         setManualKey(data.manualKey || "");
         setOtp("");
+        setEmailOtp("");
+        setUseEmailRecovery(false);
         setStep("otp");
         setHelperText(
           data.message ||
@@ -60,17 +66,43 @@ export default function AdminLogin({ onLogin }) {
     }
   };
 
+  const handleSendEmailRecovery = async () => {
+    setLoginError("");
+    setHelperText("");
+    setSendingMail(true);
+
+    try {
+      const res = await sendAdminRecoveryOtp(pendingToken);
+      setHelperText(
+        res.message || "6-digit recovery OTP sent to your recovery email.",
+      );
+    } catch (err) {
+      setLoginError(err.message || "Failed to send recovery OTP email.");
+    } finally {
+      setSendingMail(false);
+    }
+  };
+
   const handleOtpSubmit = async (e) => {
     e.preventDefault();
     setLoginError("");
     setLoading(true);
 
     try {
-      const { token, admin } = await verifyAdminOtp(pendingToken, otp);
+      const { token, admin } = await verifyAdminOtp(
+        pendingToken,
+        useEmailRecovery ? "" : otp,
+        useEmailRecovery ? emailOtp : "",
+      );
       localStorage.setItem("aaryans_admin_token", token);
       onLogin(admin);
     } catch (err) {
-      setLoginError(err.message || "Invalid 6-digit OTP code.");
+      setLoginError(
+        err.message ||
+          (useEmailRecovery
+            ? "Invalid or expired 6-digit email recovery OTP."
+            : "Invalid 6-digit OTP code."),
+      );
     } finally {
       setLoading(false);
     }
@@ -214,13 +246,19 @@ export default function AdminLogin({ onLogin }) {
               className="h-8 w-auto object-contain sm:h-9"
             />
             <span className="inline-flex items-center gap-1 rounded-full border border-[#E2BA6E]/60 bg-[#FAF5EA] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#5B1B20]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#5B1B20]" />
-              Authenticator
+              {useEmailRecovery ? (
+                <Mail className="h-3.5 w-3.5 text-[#5B1B20]" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5 text-[#5B1B20]" />
+              )}
+              {useEmailRecovery ? "Email Recovery" : "Authenticator"}
             </span>
           </div>
 
           <h2 className="mt-2.5 text-center text-base font-bold text-slate-900 sm:text-lg">
-            Two-Factor Verification
+            {useEmailRecovery
+              ? "Email Recovery Verification"
+              : "Two-Factor Verification"}
           </h2>
 
           {helperText && (
@@ -237,43 +275,79 @@ export default function AdminLogin({ onLogin }) {
           )}
 
           <form onSubmit={handleOtpSubmit} className="mt-2.5 space-y-2.5">
-            {otpauthUrl && (
-              <div className="flex flex-col items-center rounded-xl border border-slate-200/90 bg-slate-50 p-2">
-                <div className="rounded-lg border border-slate-100 bg-white p-1.5 shadow-2xs">
-                  <QRCodeSVG
-                    value={otpauthUrl}
-                    size={128}
-                    level="M"
-                    className="h-[120px] w-[120px] sm:h-[132px] sm:w-[132px]"
-                  />
-                </div>
-                {manualKey && (
-                  <p
-                    className="mt-1 max-w-full truncate font-mono text-[10px] text-slate-500"
-                    title={manualKey}
-                  >
-                    Key: {manualKey}
-                  </p>
-                )}
-              </div>
-            )}
+            {useEmailRecovery ? (
+              <>
+                <button
+                  type="button"
+                  disabled={sendingMail || loading}
+                  onClick={handleSendEmailRecovery}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-800 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-slate-900 disabled:opacity-60 sm:py-2.5"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  <span>
+                    {sendingMail
+                      ? "Sending Recovery OTP..."
+                      : "Send Recovery OTP to Email"}
+                  </span>
+                </button>
 
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              placeholder="000000"
-              value={otp}
-              onChange={(e) =>
-                setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
-              }
-              required
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-center text-sm font-bold tracking-[0.35em] text-slate-900 outline-none transition focus:border-[#5B1B20] focus:bg-white sm:text-base"
-            />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="000000"
+                  value={emailOtp}
+                  onChange={(e) =>
+                    setEmailOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  required
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-center text-sm font-bold tracking-[0.35em] text-slate-900 outline-none transition focus:border-[#5B1B20] focus:bg-white sm:text-base"
+                />
+              </>
+            ) : (
+              <>
+                {otpauthUrl && (
+                  <div className="flex flex-col items-center rounded-xl border border-slate-200/90 bg-slate-50 p-2">
+                    <div className="rounded-lg border border-slate-100 bg-white p-1.5 shadow-2xs">
+                      <QRCodeSVG
+                        value={otpauthUrl}
+                        size={128}
+                        level="M"
+                        className="h-[120px] w-[120px] sm:h-[132px] sm:w-[132px]"
+                      />
+                    </div>
+                    {manualKey && (
+                      <p
+                        className="mt-1 max-w-full truncate font-mono text-[10px] text-slate-500"
+                        title={manualKey}
+                      >
+                        Key: {manualKey}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="000000"
+                  value={otp}
+                  onChange={(e) =>
+                    setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                  }
+                  required
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-center text-sm font-bold tracking-[0.35em] text-slate-900 outline-none transition focus:border-[#5B1B20] focus:bg-white sm:text-base"
+                />
+              </>
+            )}
 
             <button
               type="submit"
-              disabled={loading || otp.length !== 6}
+              disabled={
+                loading ||
+                (useEmailRecovery ? emailOtp.length !== 6 : otp.length !== 6)
+              }
               className="w-full rounded-xl bg-[#5B1B20] py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#732328] active:scale-[0.99] disabled:opacity-60 sm:py-2.5 sm:text-sm"
             >
               {loading ? "Verifying OTP..." : "Verify OTP & Login"}
@@ -281,10 +355,34 @@ export default function AdminLogin({ onLogin }) {
 
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || sendingMail}
+              onClick={() => {
+                setUseEmailRecovery((prev) => {
+                  const next = !prev;
+                  setHelperText(
+                    next
+                      ? "Click 'Send Recovery OTP to Email' to receive a 6-digit recovery code."
+                      : "",
+                  );
+                  return next;
+                });
+                setLoginError("");
+              }}
+              className="w-full text-[11px] font-semibold text-slate-600 underline transition hover:text-slate-900"
+            >
+              {useEmailRecovery
+                ? "Use 6-digit Authenticator OTP instead"
+                : "Lost phone or 2FA failed? Recover via Email OTP"}
+            </button>
+
+            <button
+              type="button"
+              disabled={loading || sendingMail}
               onClick={() => {
                 setStep("credentials");
                 setOtp("");
+                setEmailOtp("");
+                setUseEmailRecovery(false);
                 setOtpauthUrl("");
                 setManualKey("");
                 setPendingToken("");

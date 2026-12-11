@@ -19,22 +19,42 @@ export async function loginAdmin(username, password) {
   return data;
 }
 
-export async function verifyAdminOtp(pendingToken, otp) {
+export async function sendAdminRecoveryOtp(pendingToken) {
+  const res = await fetch(`${API_URL}/api/admin/send-recovery-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pendingToken }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to send recovery OTP");
+  return data;
+}
+
+export async function verifyAdminOtp(pendingToken, otp, emailOtp = "") {
   const res = await fetch(`${API_URL}/api/admin/verify-otp`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pendingToken, otp }),
+    body: JSON.stringify({ pendingToken, otp, emailOtp }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.message || "OTP verification failed");
   return data;
 }
 
-export async function updateAdminCredentials(username, password) {
+export async function updateAdminCredentials(
+  username,
+  password,
+  recoveryEmail = undefined,
+) {
+  const payload = { username, password };
+  if (recoveryEmail !== undefined) {
+    payload.recoveryEmail = recoveryEmail;
+  }
+
   const res = await fetch(`${API_URL}/api/admin/credentials`, {
     method: "PUT",
     headers: getAuthHeaders(),
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.message || "Failed to update credentials");

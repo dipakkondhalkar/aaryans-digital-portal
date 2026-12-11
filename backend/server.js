@@ -1,8 +1,10 @@
 import express from "express";
 import cors from "cors";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
+import nodemailer from "nodemailer";
 import * as OTPAuth from "otpauth";
 
 import { pool, initializeDatabase } from "./db.js";
@@ -12,6 +14,7 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const emailRecoveryStore = new Map();
 
 app.use(
   cors({
@@ -19,6 +22,16 @@ app.use(
   }),
 );
 app.use(express.json());
+
+const mailTransporter = nodemailer.createTransport({
+  host: process.env.SMTP_HOST,
+  port: Number(process.env.SMTP_PORT || 465),
+  secure: process.env.SMTP_SECURE !== "false",
+  auth: {
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS,
+  },
+});
 
 function buildTotpInstance(username, base32Secret) {
   return new OTPAuth.TOTP({
@@ -29,6 +42,23 @@ function buildTotpInstance(username, base32Secret) {
     period: 30,
     secret: OTPAuth.Secret.fromBase32(base32Secret),
   });
+}
+
+function hashRecoveryCode(adminId, code) {
+  return crypto
+    .createHmac("sha256", process.env.JWT_SECRET)
+    .update(`${adminId}:${code}`)
+    .digest("hex");
+}
+
+function verifyPendingAdminToken(pendingToken) {
+  const decoded = jwt.verify(pendingToken, process.env.JWT_SECRET, {
+    algorithms: ["HS256"],
+  });
+  if (decoded?.stage !== "totp_pending" || !decoded?.id) {
+    throw new Error("Invalid authentication step.");
+  }
+  return decoded;
 }
 
 function mapCardRow(row) {
@@ -108,31 +138,102 @@ app.post("/api/admin/login", async (req, res) => {
 });
 
 /* =========================================================
-1B. ADMIN LOGIN — STEP 2 (VERIFY 6-DIGIT AUTHENTICATOR OTP)
+1B-1. SEND 6-DIGIT EMAIL RECOVERY OTP (FOR LOST PHONE / 2FA)
    ========================================================= */
-app.post("/api/admin/verify-otp", async (req, res) => {
+app.post("/api/admin/send-recovery-otp", async (req, res) => {
   try {
-    const { pendingToken, otp } = req.body || {};
-
-    if (!pendingToken || !otp) {
-      return res
-        .status(400)
-        .json({ message: "Session token and 6-digit OTP are required." });
+    const { pendingToken } = req.body || {};
+    if (!pendingToken) {
+      return res.status(400).json({ message: "Login session token required." });
     }
 
     let decoded;
     try {
-      decoded = jwt.verify(pendingToken, process.env.JWT_SECRET, {
-        algorithms: ["HS256"],
-      });
+      decoded = verifyPendingAdminToken(pendingToken);
     } catch {
       return res
         .status(401)
         .json({ message: "Login step timed out. Please sign in again." });
     }
 
-    if (decoded?.stage !== "totp_pending" || !decoded?.id) {
-      return res.status(401).json({ message: "Invalid authentication step." });
+    const [rows] = await pool.query(
+      "SELECT id, username, recovery_email FROM admins WHERE id = ? LIMIT 1",
+      [decoded.id],
+    );
+
+    const admin = rows[0];
+    if (!admin) {
+      return res.status(400).json({ message: "Admin account not found." });
+    }
+
+    const recipient =
+      (admin.recovery_email && admin.recovery_email.trim()) ||
+      process.env.ADMIN_RECOVERY_EMAIL ||
+      "";
+
+    if (!recipient) {
+      return res.status(400).json({
+        message:
+          "No recovery email is configured for this admin account. Set one in Admin Settings first.",
+      });
+    }
+
+    if (
+      !process.env.SMTP_HOST ||
+      !process.env.SMTP_USER ||
+      !process.env.SMTP_PASS
+    ) {
+      return res
+        .status(500)
+        .json({ message: "SMTP email settings are not configured." });
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    emailRecoveryStore.set(admin.id, {
+      codeHash: hashRecoveryCode(admin.id, code),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      attempts: 0,
+    });
+
+    await mailTransporter.sendMail({
+      from: `"Aaryans Admin Recovery" <${process.env.SMTP_USER}>`,
+      to: recipient,
+      subject: "Admin Login Recovery OTP",
+      text: `Your 6-digit admin recovery code is ${code}. It expires in 10 minutes.`,
+      html: `<p>Your 6-digit admin recovery code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`,
+    });
+
+    return res.json({
+      message: "6-digit recovery OTP sent to your recovery email.",
+    });
+  } catch (err) {
+    console.error("Send recovery OTP error:", err);
+    return res
+      .status(500)
+      .json({ message: "Failed to send recovery OTP email." });
+  }
+});
+
+/* =========================================================
+1B-2. ADMIN LOGIN — STEP 2 (VERIFY AUTH OTP OR EMAIL RECOVERY OTP)
+   ========================================================= */
+app.post("/api/admin/verify-otp", async (req, res) => {
+  try {
+    const { pendingToken, otp, emailOtp } = req.body || {};
+
+    if (!pendingToken || (!otp && !emailOtp)) {
+      return res.status(400).json({
+        message: "Enter the 6-digit authenticator OTP or email recovery OTP.",
+      });
+    }
+
+    let decoded;
+    try {
+      decoded = verifyPendingAdminToken(pendingToken);
+    } catch {
+      return res
+        .status(401)
+        .json({ message: "Login step timed out. Please sign in again." });
     }
 
     const [rows] = await pool.query(
@@ -141,25 +242,67 @@ app.post("/api/admin/verify-otp", async (req, res) => {
     );
 
     const admin = rows[0];
-    if (!admin || !admin.totp_secret) {
-      return res
-        .status(400)
-        .json({ message: "Authenticator setup missing for this admin." });
+    if (!admin) {
+      return res.status(400).json({ message: "Admin account not found." });
     }
 
-    const totp = buildTotpInstance(admin.username, admin.totp_secret);
-    const cleanOtp = String(otp).replace(/\s+/g, "");
-    const delta = totp.validate({ token: cleanOtp, window: 1 });
+    if (emailOtp) {
+      const record = emailRecoveryStore.get(admin.id);
+      if (!record) {
+        return res
+          .status(401)
+          .json({ message: "Request a recovery OTP first." });
+      }
+      if (Date.now() > record.expiresAt) {
+        emailRecoveryStore.delete(admin.id);
+        return res
+          .status(401)
+          .json({ message: "Recovery OTP expired. Request a new one." });
+      }
+      if (record.attempts >= 5) {
+        emailRecoveryStore.delete(admin.id);
+        return res
+          .status(429)
+          .json({ message: "Too many invalid attempts. Request a new OTP." });
+      }
 
-    if (delta === null) {
-      return res
-        .status(401)
-        .json({ message: "Invalid or expired 6-digit OTP code." });
+      const cleanCode = String(emailOtp).replace(/\s+/g, "");
+      const expectedHash = hashRecoveryCode(admin.id, cleanCode);
+      const actualBuf = Buffer.from(record.codeHash, "hex");
+      const expectedBuf = Buffer.from(expectedHash, "hex");
+      const isValidEmailOtp =
+        actualBuf.length === expectedBuf.length &&
+        crypto.timingSafeEqual(actualBuf, expectedBuf);
+
+      if (!isValidEmailOtp) {
+        record.attempts += 1;
+        return res
+          .status(401)
+          .json({ message: "Invalid 6-digit email recovery OTP." });
+      }
+
+      emailRecoveryStore.delete(admin.id);
+    } else {
+      if (!admin.totp_secret) {
+        return res
+          .status(400)
+          .json({ message: "Authenticator setup missing for this admin." });
+      }
+
+      const totp = buildTotpInstance(admin.username, admin.totp_secret);
+      const cleanOtp = String(otp).replace(/\s+/g, "");
+      const delta = totp.validate({ token: cleanOtp, window: 1 });
+
+      if (delta === null) {
+        return res
+          .status(401)
+          .json({ message: "Invalid or expired 6-digit OTP code." });
+      }
+
+      await pool.query("UPDATE admins SET totp_enabled = 1 WHERE id = ?", [
+        admin.id,
+      ]);
     }
-
-    await pool.query("UPDATE admins SET totp_enabled = 1 WHERE id = ?", [
-      admin.id,
-    ]);
 
     const token = jwt.sign(
       { id: admin.id, username: admin.username },
@@ -173,22 +316,33 @@ app.post("/api/admin/verify-otp", async (req, res) => {
     });
   } catch (err) {
     console.error("OTP verification error:", err);
-    return res
-      .status(500)
-      .json({ message: "Server error verifying authenticator OTP." });
+    return res.status(500).json({ message: "Server error verifying login." });
   }
 });
 
 /* =========================================================
-2. UPDATE ADMIN CREDENTIALS (Protected)
+2. UPDATE ADMIN CREDENTIALS & RECOVERY EMAIL (Protected)
    ========================================================= */
 app.put("/api/admin/credentials", requireAdmin, async (req, res) => {
   try {
-    const { username, password } = req.body || {};
-    if (!username || String(username).trim().length < 4) {
+    const { username, password, recoveryEmail } = req.body || {};
+    const cleanUsername = String(username || "").trim();
+
+    if (!cleanUsername || cleanUsername.length < 4) {
       return res
         .status(400)
         .json({ message: "Username must be at least 4 characters." });
+    }
+
+    let cleanRecoveryEmail = null;
+    if (recoveryEmail !== undefined) {
+      const trimmedEmail = String(recoveryEmail || "").trim();
+      if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        return res
+          .status(400)
+          .json({ message: "Enter a valid recovery email address." });
+      }
+      cleanRecoveryEmail = trimmedEmail || null;
     }
 
     if (password && String(password).length > 0) {
@@ -198,20 +352,39 @@ app.put("/api/admin/credentials", requireAdmin, async (req, res) => {
           .json({ message: "Password must be at least 8 characters." });
       }
       const passwordHash = await bcrypt.hash(password, 10);
+
+      if (recoveryEmail !== undefined) {
+        await pool.query(
+          "UPDATE admins SET username = ?, password_hash = ?, recovery_email = ? WHERE id = ?",
+          [cleanUsername, passwordHash, cleanRecoveryEmail, req.admin.id],
+        );
+      } else {
+        await pool.query(
+          "UPDATE admins SET username = ?, password_hash = ? WHERE id = ?",
+          [cleanUsername, passwordHash, req.admin.id],
+        );
+      }
+    } else if (recoveryEmail !== undefined) {
       await pool.query(
-        "UPDATE admins SET username = ?, password_hash = ? WHERE id = ?",
-        [String(username).trim(), passwordHash, req.admin.id],
+        "UPDATE admins SET username = ?, recovery_email = ? WHERE id = ?",
+        [cleanUsername, cleanRecoveryEmail, req.admin.id],
       );
     } else {
       await pool.query("UPDATE admins SET username = ? WHERE id = ?", [
-        String(username).trim(),
+        cleanUsername,
         req.admin.id,
       ]);
     }
 
+    const [rows] = await pool.query(
+      "SELECT id, username, recovery_email FROM admins WHERE id = ? LIMIT 1",
+      [req.admin.id],
+    );
+
     res.json({
       message: "Credentials updated.",
-      username: String(username).trim(),
+      username: rows[0]?.username || cleanUsername,
+      recoveryEmail: rows[0]?.recovery_email || "",
     });
   } catch (err) {
     console.error("Credentials update error:", err);

@@ -1,13 +1,24 @@
 import { useState, useEffect } from "react";
-import { X, KeyRound, User, ShieldCheck, Eye, EyeOff } from "lucide-react";
+import {
+  X,
+  KeyRound,
+  User,
+  ShieldCheck,
+  Eye,
+  EyeOff,
+  Mail,
+} from "lucide-react";
 
 /* =========================================================
-   UPDATE ADMIN CREDENTIALS MODAL
+   UPDATE ADMIN CREDENTIALS & RECOVERY EMAIL MODAL
    ========================================================= */
 
 export default function CredentialsModal({ adminCreds, onSave, onClose }) {
   const [newUsername, setNewUsername] = useState(adminCreds?.username || "");
   const [newPassword, setNewPassword] = useState("");
+  const [newRecoveryEmail, setNewRecoveryEmail] = useState(
+    adminCreds?.recoveryEmail || "",
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -30,6 +41,7 @@ export default function CredentialsModal({ adminCreds, onSave, onClose }) {
       await onSave({
         username: newUsername.trim(),
         password: newPassword || adminCreds?.password,
+        recoveryEmail: newRecoveryEmail.trim(),
       });
     } finally {
       setSaving(false);
@@ -60,7 +72,7 @@ export default function CredentialsModal({ adminCreds, onSave, onClose }) {
                   Update Admin Credentials
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Manage sign-in username and password
+                  Manage sign-in username, password, and recovery email
                 </p>
               </div>
             </div>
@@ -130,9 +142,29 @@ export default function CredentialsModal({ adminCreds, onSave, onClose }) {
                   )}
                 </button>
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="cred-recovery-email"
+                className="mb-1.5 block text-xs font-semibold text-slate-700"
+              >
+                Recovery Email
+              </label>
+              <div className="relative">
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="cred-recovery-email"
+                  type="email"
+                  value={newRecoveryEmail}
+                  onChange={(e) => setNewRecoveryEmail(e.target.value)}
+                  placeholder="recovery-inbox@example.com"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#5B1B20] focus:bg-white focus:ring-2 focus:ring-[#5B1B20]/15"
+                />
+              </div>
               <p className="mt-1.5 text-[11px] text-slate-400">
-                Your existing authenticator 2FA setup stays active after
-                updating credentials.
+                Receives 6-digit recovery OTPs if 2FA fails or your phone is
+                lost. Your existing authenticator 2FA setup stays active.
               </p>
             </div>
 
