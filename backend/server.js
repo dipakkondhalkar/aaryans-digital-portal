@@ -23,15 +23,18 @@ app.use(
 );
 app.use(express.json());
 
-const mailTransporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT || 465),
-  secure: process.env.SMTP_SECURE !== "false",
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-  },
-});
+const mailTransporter =
+  process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
+    ? nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port: Number(process.env.SMTP_PORT || 465),
+        secure: process.env.SMTP_SECURE !== "false",
+        auth: {
+          user: process.env.SMTP_USER,
+          pass: process.env.SMTP_PASS,
+        },
+      })
+    : null;
 
 function buildTotpInstance(username, base32Secret) {
   return new OTPAuth.TOTP({
@@ -59,6 +62,48 @@ function verifyPendingAdminToken(pendingToken) {
     throw new Error("Invalid authentication step.");
   }
   return decoded;
+}
+
+async function sendRecoveryOtpEmail(recipient, code) {
+  const subject = "Admin Login Recovery OTP";
+  const text = `Your 6-digit admin recovery code is ${code}. It expires in 10 minutes.`;
+  const html = `<p>Your 6-digit admin recovery code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`;
+
+  if (process.env.RESEND_API_KEY) {
+    const mailRes = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+      },
+      body: JSON.stringify({
+        from: process.env.RESEND_FROM || "onboarding@resend.dev",
+        to: [recipient],
+        subject,
+        text,
+        html,
+      }),
+    });
+
+    if (!mailRes.ok) {
+      const errBody = await mailRes.text();
+      throw new Error(`Resend API error (${mailRes.status}): ${errBody}`);
+    }
+    return;
+  }
+
+  if (mailTransporter) {
+    await mailTransporter.sendMail({
+      from: `"Aaryans Admin Recovery" <${process.env.SMTP_USER}>`,
+      to: recipient,
+      subject,
+      text,
+      html,
+    });
+    return;
+  }
+
+  throw new Error("Email recovery is not configured on the server.");
 }
 
 function mapCardRow(row) {
@@ -178,14 +223,10 @@ app.post("/api/admin/send-recovery-otp", async (req, res) => {
       });
     }
 
-    if (
-      !process.env.SMTP_HOST ||
-      !process.env.SMTP_USER ||
-      !process.env.SMTP_PASS
-    ) {
+    if (!process.env.RESEND_API_KEY && !mailTransporter) {
       return res
         .status(500)
-        .json({ message: "SMTP email settings are not configured." });
+        .json({ message: "Email recovery is not configured on the server." });
     }
 
     const code = String(crypto.randomInt(100000, 1000000));
@@ -195,13 +236,7 @@ app.post("/api/admin/send-recovery-otp", async (req, res) => {
       attempts: 0,
     });
 
-    await mailTransporter.sendMail({
-      from: `"Aaryans Admin Recovery" <${process.env.SMTP_USER}>`,
-      to: recipient,
-      subject: "Admin Login Recovery OTP",
-      text: `Your 6-digit admin recovery code is ${code}. It expires in 10 minutes.`,
-      html: `<p>Your 6-digit admin recovery code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`,
-    });
+    await sendRecoveryOtpEmail(recipient, code);
 
     return res.json({
       message: "6-digit recovery OTP sent to your recovery email.",
