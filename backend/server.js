@@ -139,6 +139,70 @@ function mapCardRow(row) {
   };
 }
 
+function normalizePhone10(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function normalizeEmail(value) {
+  const cleaned = String(value || "")
+    .trim()
+    .toLowerCase();
+  return cleaned || null;
+}
+
+async function findDuplicateCard({ phone, email, excludeId = null }) {
+  const cleanPhone = normalizePhone10(phone);
+  const cleanEmail = normalizeEmail(email);
+
+  if (!cleanPhone && !cleanEmail) {
+    return null;
+  }
+
+  const [rows] = await pool.query(
+    "SELECT id, full_name, phone, email, status FROM business_cards",
+  );
+
+  for (const row of rows) {
+    if (excludeId && String(row.id) === String(excludeId)) {
+      continue;
+    }
+
+    const rowPhone = normalizePhone10(row.phone);
+    const rowEmail = normalizeEmail(row.email);
+
+    const phoneMatch = Boolean(
+      cleanPhone && rowPhone && cleanPhone === rowPhone,
+    );
+    const emailMatch = Boolean(
+      cleanEmail && rowEmail && cleanEmail === rowEmail,
+    );
+
+    if (phoneMatch && emailMatch) {
+      return { field: "both", card: row };
+    }
+    if (phoneMatch) {
+      return { field: "phone", card: row };
+    }
+    if (emailMatch) {
+      return { field: "email", card: row };
+    }
+  }
+
+  return null;
+}
+
+function formatDuplicateMessage(dup) {
+  if (!dup) return "A card with these details already exists.";
+  if (dup.field === "both") {
+    return "A card with this phone number and email address already exists.";
+  }
+  if (dup.field === "phone") {
+    return "A card with this phone number already exists.";
+  }
+  return "A card with this email address already exists.";
+}
+
 /* =========================================================
 1A. ADMIN LOGIN — STEP 1 (USERNAME + PASSWORD -> QR / OTP)
    ========================================================= */
