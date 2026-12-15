@@ -714,13 +714,16 @@ app.post("/api/public/cards", async (req, res) => {
     res.status(500).json({ message: err?.message || "Failed to submit card." });
   }
 });
-
 /* =========================================================
-9. PUBLIC CARD LOOKUP BY ID OR NAME SLUG (Approved only)
+   9. PUBLIC CARD LOOKUP BY ID OR NAME SLUG (Approved only)
    ========================================================= */
 app.get("/api/public/cards/:slugOrId", async (req, res) => {
   try {
-    const target = String(req.params.slugOrId || "").toLowerCase();
+    const target = String(req.params.slugOrId || "")
+      .trim()
+      .toLowerCase();
+    const normalizedNameTarget = target.replace(/-\d+$/, "");
+
     const [rows] = await pool.query(
       "SELECT * FROM business_cards WHERE status = 'approved'",
     );
@@ -731,7 +734,16 @@ app.get("/api/public/cards/:slugOrId", async (req, res) => {
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "");
-      return rowId === target || nameSlug === target;
+
+      if (!nameSlug) return rowId === target;
+
+      return (
+        rowId === target ||
+        nameSlug === target ||
+        (normalizedNameTarget && nameSlug === normalizedNameTarget) ||
+        (normalizedNameTarget.length >= 3 &&
+          nameSlug.startsWith(normalizedNameTarget))
+      );
     });
 
     if (!matched) {
