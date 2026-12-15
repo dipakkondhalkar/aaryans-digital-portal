@@ -16,13 +16,27 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const emailRecoveryStore = new Map();
 
+const allowedOrigins = (
+  process.env.CLIENT_URL ||
+  "https://evp.aaryansgroup.org,https://aaryans-digital-portal.vercel.app,http://localhost:5173"
+)
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || "*",
+    origin(origin, callback) {
+      // Allow requests with no Origin header (such as curl, health checks, or server-to-server)
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Not allowed by CORS: ${origin}`));
+    },
+    credentials: true,
   }),
 );
 app.use(express.json());
-
 const mailTransporter =
   process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
     ? nodemailer.createTransport({
