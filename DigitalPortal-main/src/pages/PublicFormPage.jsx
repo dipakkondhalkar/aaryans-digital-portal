@@ -5,12 +5,25 @@ import { submitPublicCard } from "../lib/api";
 import { COMPANY_NAME } from "../config";
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
+const DEPARTMENTS = [
+  "Administration",
+  "Human Resources (HR)",
+  "Finance & Accounts",
+  "Sales & Marketing",
+  "Operations",
+  "IT & Tech",
+  "Legal & Compliance",
+  "Other",
+  "Project Head",
+  "Project Manager",
+];
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_10_DIGIT_REGEX = /^[6-9]\d{9}$/;
 
 const INITIAL_FORM = {
   fullName: "",
   title: "",
+  department: "",
   email: "",
   phone: "",
   address: "",
@@ -68,6 +81,7 @@ export default function PublicFormPage() {
   const validateForm = () => {
     const cleanName = form.fullName.trim();
     const cleanTitle = form.title.trim();
+    const cleanDepartment = form.department.trim();
     const cleanEmail = form.email.trim();
     const cleanPhone = normalizeDigits(form.phone, 10);
     const cleanBloodGroup = form.bloodGroup.trim();
@@ -80,6 +94,10 @@ export default function PublicFormPage() {
 
     if (!cleanTitle || cleanTitle.length < 2) {
       return "Please enter your designation or role (at least 2 characters).";
+    }
+
+    if (!cleanDepartment || !DEPARTMENTS.includes(cleanDepartment)) {
+      return "Please select a valid department.";
     }
 
     if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
@@ -126,6 +144,7 @@ export default function PublicFormPage() {
 
     const cleanName = form.fullName.trim();
     const cleanTitle = form.title.trim();
+    const cleanDepartment = form.department.trim();
     const cleanEmail = form.email.trim();
     const cleanPhone = normalizeDigits(form.phone, 10);
     const cleanEmergency = normalizeDigits(form.emergencyNumber, 10);
@@ -136,6 +155,7 @@ export default function PublicFormPage() {
       const created = await submitPublicCard({
         fullName: cleanName,
         title: cleanTitle,
+        department: cleanDepartment,
         email: cleanEmail,
         phone: cleanPhone,
         address: cleanAddress,
@@ -147,6 +167,7 @@ export default function PublicFormPage() {
         created || {
           fullName: cleanName,
           title: cleanTitle,
+          department: cleanDepartment,
           email: cleanEmail,
           phone: cleanPhone,
           address: cleanAddress,
@@ -167,6 +188,9 @@ export default function PublicFormPage() {
     setSubmittedCard(null);
     setError("");
   };
+
+  const submittedDepartment =
+    submittedCard?.department || submittedCard?.dep || "";
 
   return (
     <div className="min-h-screen bg-[#f7f0e5] px-4 py-8">
@@ -209,6 +233,11 @@ export default function PublicFormPage() {
                 <div>
                   <strong>Designation:</strong> {submittedCard.title}
                 </div>
+                {submittedDepartment && (
+                  <div>
+                    <strong>Department:</strong> {submittedDepartment}
+                  </div>
+                )}
                 {submittedCard.email && (
                   <div>
                     <strong>Email:</strong> {submittedCard.email}
@@ -271,18 +300,39 @@ export default function PublicFormPage() {
                 />
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-bold text-[#321b1e]">
-                  Designation / Role *
-                </label>
-                <input
-                  type="text"
-                  name="title"
-                  value={form.title}
-                  onChange={handleChange}
-                  placeholder="e.g. Senior Developer"
-                  className="w-full rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
-                />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#321b1e]">
+                    Designation / Role *
+                  </label>
+                  <input
+                    type="text"
+                    name="title"
+                    value={form.title}
+                    onChange={handleChange}
+                    placeholder="e.g. Senior Developer"
+                    className="w-full rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#321b1e]">
+                    Department *
+                  </label>
+                  <select
+                    name="department"
+                    value={form.department}
+                    onChange={handleChange}
+                    className="w-full rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
+                  >
+                    <option value="">Select Department</option>
+                    {DEPARTMENTS.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

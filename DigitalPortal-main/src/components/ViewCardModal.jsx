@@ -1,14 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import {
-  X,
-  Download,
-  Share2,
-  Link2,
-  Check,
-  Copy,
-  Sparkles,
-} from "lucide-react";
+import { X, Download, Share2, Link2, Check, Copy } from "lucide-react";
 
 import aaryansLogo from "../assets/image.png";
 import BusinessCard from "./BusinessCard";
@@ -18,14 +10,44 @@ import { getShortCardUrl } from "../utils/card";
    SENIOR-LEVEL VIEW CARD MODAL (DARK & SHARP BROWN QR)
    ========================================================= */
 
+function createRandomNameCardUrl(card) {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "https://aaryans-digital-portal.vercel.app";
+
+  const rawName = card?.fullName || card?.full_name || "";
+  const nameSlug =
+    String(rawName)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "") || String(card?.id || "card");
+
+  const randomNum = Math.floor(100000 + Math.random() * 900000);
+  return `${origin}/card/${nameSlug}-${randomNum}`;
+}
+
 export default function ViewCardModal({ card, onClose }) {
   const qrRef = useRef(null);
 
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [cardUrl, setCardUrl] = useState("");
 
   const isBusy = downloading || sharing;
+
+  useEffect(() => {
+    if (!card) {
+      setCardUrl("");
+      return;
+    }
+
+    const fallbackUrl = getShortCardUrl(card);
+    const nextRandomUrl = createRandomNameCardUrl(card) || fallbackUrl;
+    setCardUrl(nextRandomUrl);
+    setCopied(false);
+  }, [card]);
 
   useEffect(() => {
     if (!card) return;
@@ -43,7 +65,7 @@ export default function ViewCardModal({ card, onClose }) {
   if (!card) return null;
 
   const memberName = card.fullName || card.full_name || "Business Card";
-  const cardUrl = getShortCardUrl(card);
+  const activeCardUrl = cardUrl || getShortCardUrl(card);
 
   const getSafeFileName = () => {
     return (
@@ -236,7 +258,7 @@ export default function ViewCardModal({ card, onClose }) {
 
   const handleCopyLink = async () => {
     try {
-      await navigator.clipboard.writeText(cardUrl);
+      await navigator.clipboard.writeText(activeCardUrl);
       setCopied(true);
       setTimeout(() => {
         setCopied(false);
@@ -318,16 +340,16 @@ export default function ViewCardModal({ card, onClose }) {
                     className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg border border-[#4A2511]/25 bg-white p-1.5"
                   >
                     <QRCodeSVG
-                      value={cardUrl}
+                      value={activeCardUrl}
                       size={212}
-                      level="L"
+                      level="Q"
                       includeMargin={true}
-                      fgColor="#5C2E16"
+                      fgColor="#2B1509"
                       bgColor="#ffffff"
                       imageSettings={{
                         src: aaryansLogo,
-                        width: 54,
-                        height: 32,
+                        width: 36,
+                        height: 22,
                         excavate: true,
                       }}
                     />
@@ -386,9 +408,9 @@ export default function ViewCardModal({ card, onClose }) {
 
                     <input
                       type="text"
-                      value={cardUrl}
+                      value={activeCardUrl}
                       readOnly
-                      title={cardUrl}
+                      title={activeCardUrl}
                       aria-label="Short card link"
                       className="min-w-0 flex-1 bg-transparent text-[11px] font-medium text-[#2B1509] outline-none sm:text-xs"
                     />

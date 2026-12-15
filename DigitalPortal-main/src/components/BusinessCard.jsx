@@ -5,6 +5,7 @@ import {
   Globe,
   Droplets,
   PhoneCall,
+  Building2,
   Download,
   Share2,
   UserPlus,
@@ -28,6 +29,7 @@ export default function BusinessCard({
 
   const fullName = card.fullName || card.full_name || "";
   const title = card.title || "";
+  const department = card.department || card.dep || "";
   const email = card.email || "";
   const phone = card.phone || "";
   const address = card.address || "";
@@ -140,7 +142,7 @@ export default function BusinessCard({
           </div>
 
           {/* =================================================
-              WHITE NAME + DESIGNATION BOX
+              WHITE NAME + DESIGNATION + DEPARTMENT BOX
               ================================================= */}
 
           <div
@@ -212,6 +214,36 @@ export default function BusinessCard({
             >
               {title}
             </p>
+
+            {/* DEPARTMENT */}
+
+            {department && (
+              <div
+                className="
+                  mt-2.5
+                  inline-flex
+                  max-w-full
+                  items-center
+                  gap-1.5
+                  rounded-full
+                  border
+                  border-[#e6ddd2]
+                  bg-[#faf8f4]
+                  px-2.5
+                  py-0.5
+                  text-[10.5px]
+                  font-semibold
+                  text-[#681F22]
+
+                  lg:mt-2
+                  lg:px-2
+                  lg:text-[8.5px]
+                "
+              >
+                <Building2 className="h-3 w-3 shrink-0 text-[#b8862d] lg:h-2.5 lg:w-2.5" />
+                <span className="[overflow-wrap:anywhere]">{department}</span>
+              </div>
+            )}
           </div>
         </div>
 
