@@ -121,10 +121,14 @@ async function sendRecoveryOtpEmail(recipient, code) {
 }
 
 function mapCardRow(row) {
+  if (!row) return null;
+  const dept = row.department || row.dep || "";
   return {
     id: row.id,
     fullName: row.full_name,
     title: row.title,
+    department: dept,
+    dep: dept,
     email: row.email || "",
     phone: row.phone || "",
     address: row.address || "",
@@ -532,6 +536,8 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
       fullName,
       full_name,
       title,
+      department,
+      dep,
       email,
       phone,
       address,
@@ -569,14 +575,20 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
         "",
     ).trim();
 
+    // <-- Paste your snippet right here -->
+    const cleanDepartment = String(
+      department ?? dep ?? existingRows[0]?.department ?? "",
+    ).trim();
+
     await pool.query(
       `UPDATE business_cards
-       SET full_name = ?, title = ?, email = ?, phone = ?, address = ?,
+       SET full_name = ?, title = ?, department = ?, email = ?, phone = ?, address = ?,
            blood_group = ?, emergency_number = ?, status = ?
        WHERE id = ?`,
       [
         cleanName,
         cleanTitle,
+        cleanDepartment || null,
         email !== undefined
           ? String(email).trim()
           : existingRows[0].email || "",
@@ -660,6 +672,8 @@ app.post("/api/public/cards", async (req, res) => {
       fullName,
       full_name,
       title,
+      department,
+      dep,
       email,
       phone,
       address,
@@ -671,6 +685,7 @@ app.post("/api/public/cards", async (req, res) => {
 
     const cleanName = String(fullName || full_name || "").trim();
     const cleanTitle = String(title || "").trim();
+    const cleanDepartment = String(department ?? dep ?? "").trim();
     const cleanPhone = String(phone || "").replace(/\D/g, "");
     const cleanEmail = email ? String(email).trim() : "";
     const cleanAddress = address ? String(address).trim() : "";
@@ -690,12 +705,13 @@ app.post("/api/public/cards", async (req, res) => {
 
     await pool.query(
       `INSERT INTO business_cards
-         (id, full_name, title, email, phone, address, blood_group, emergency_number, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+         (id, full_name, title, department, email, phone, address, blood_group, emergency_number, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         cardId,
         cleanName,
         cleanTitle,
+        cleanDepartment || null,
         cleanEmail,
         cleanPhone,
         cleanAddress,
