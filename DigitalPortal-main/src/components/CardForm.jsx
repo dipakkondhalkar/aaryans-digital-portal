@@ -1,15 +1,22 @@
-import { useEffect, useState } from "react";
-import { CheckCircle2, FileText, Loader2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, FileText, Loader2, X } from "lucide-react";
 import { PHONE_REGEX } from "../config";
 import { buildCard } from "../utils/card";
+import { fetchDepartments, fetchVentures } from "../lib/api";
 
 /* =========================================================
-   CREATE CARD FORM (SUCCESS POPUP ONLY — NO QR OR DOWNLOAD)
+   CREATE CARD FORM (SCROLL TO TOP + INLINE DUPLICATE MESSAGE)
    ========================================================= */
 
+const NAME_PREFIXES = ["Mr.", "Mrs.", "Ms.", "Dr.", "Prof."];
+const NAME_ONLY_REGEX = /^[A-Za-z\u00C0-\u024F]+(?: [A-Za-z\u00C0-\u024F]+)*$/;
+
 const EMPTY_FORM = {
+  prefix: "Mr.",
   fullName: "",
   title: "",
+  department: "",
+  venture: "",
   email: "",
   phone: "",
   bloodGroup: "",
@@ -25,39 +32,142 @@ const INPUT_CLASS =
 const LABEL_CLASS =
   "mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-600";
 
-export default function CardForm({ onCreate, submitLabel = "Submit Details" }) {
+function sanitizeNameInput(value) {
+  return String(value || "")
+    .replace(/[^A-Za-z\u00C0-\u024F ]+/g, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^\s+/, "");
+}
+
+function combineNameWithPrefix(prefix, rawName) {
+  const cleanName = sanitizeNameInput(rawName).trim();
+  const cleanPrefix = String(prefix || "").trim();
+  if (!cleanName) return "";
+  if (!cleanPrefix) return cleanName;
+
+  const escaped = cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const alreadyPrefixed = new RegExp(`^${escaped}\\s+`, "i").test(cleanName);
+  return alreadyPrefixed ? cleanName : `${cleanPrefix} ${cleanName}`;
+}
+
+function formatTopDuplicateMessage(err) {
+  const raw = String(err?.message || "").trim();
+  const lower = raw.toLowerCase();
+
+  const isDup =
+    lower.includes("already exist") ||
+    lower.includes("duplicate") ||
+    lower.includes("409") ||
+    (lower.includes("email") && lower.includes("exist")) ||
+    ((lower.includes("phone") ||
+      lower.includes("number") ||
+      lower.includes("mobile")) &&
+      lower.includes("exist"));
+
+  if (!isDup) return "";
+
+  const hasEmail = lower.includes("email");
+  const hasNumber =
+    lower.includes("mobile number") ||
+    lower.includes("phone number") ||
+    lower.includes("phone") ||
+    lower.includes("number") ||
+    lower.includes("mobile");
+
+  if (hasEmail && hasNumber) {
+    return "Email and mobile number already exist";
+  }
+  if (hasEmail) {
+    return "Email already exist";
+  }
+  if (hasNumber) {
+    return "Mobile number already exist";
+  }
+  return raw || "Already exist";
+}
+
+export default function CardForm({
+  departments: propDepartments,
+  ventures: propVentures,
+  onCreate,
+  submitLabel = "Submit Details",
+}) {
+  const formTopRef = useRef(null);
+
   const [formData, setFormData] = useState(EMPTY_FORM);
+  const [localDepartments, setLocalDepartments] = useState([]);
+  const [localVentures, setLocalVentures] = useState([]);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submittedName, setSubmittedName] = useState("");
-  const [showSuccessPopup, setShowSuccessPopup] = useState(false);
 
   useEffect(() => {
-    if (!showSuccessPopup) return;
+    if (Array.isArray(propDepartments)) return;
+    fetchDepartments()
+      .then((list) => setLocalDepartments(Array.isArray(list) ? list : []))
+      .catch(() => {});
+  }, [propDepartments]);
 
-    const handleKeyDown = (event) => {
-      if (event.key === "Escape") {
-        setShowSuccessPopup(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
+  useEffect(() => {
+    if (Array.isArray(propVentures)) return;
+    fetchVentures()
+      .then((list) => setLocalVentures(Array.isArray(list) ? list : []))
+      .catch(() => {});
+  }, [propVentures]);
 
-    const timer = window.setTimeout(() => {
-      setShowSuccessPopup(false);
-    }, 4500);
+  const departmentList = Array.isArray(propDepartments)
+    ? propDepartments
+    : localDepartments;
 
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.clearTimeout(timer);
-    };
-  }, [showSuccessPopup]);
+  const ventureList = Array.isArray(propVentures)
+    ? propVentures
+    : localVentures;
+
+  const scrollToTopOfForm = () => {
+    if (formTopRef.current) {
+      formTopRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    if (name === "fullName") {
+      setFormData((prev) => ({
+        ...prev,
+        fullName: sanitizeNameInput(value),
+      }));
+      if (error) setError("");
+      return;
+    }
+
     setFormData((prev) => ({
       ...prev,
       [name]: value,
     }));
+    if (error) setError("");
+  };
+
+  const handleNameKeyDown = (e) => {
+    if (
+      /^[0-9]$/.test(e.key) ||
+      (e.code && e.code.startsWith("Numpad") && /[0-9]$/.test(e.code))
+    ) {
+      e.preventDefault();
+    }
+  };
+
+  const handleNamePaste = (e) => {
+    e.preventDefault();
+    const pasted = e.clipboardData?.getData("text") || "";
+    const cleanedPaste = sanitizeNameInput(pasted);
+    setFormData((prev) => ({
+      ...prev,
+      fullName: sanitizeNameInput(`${prev.fullName} ${cleanedPaste}`).trim(),
+    }));
+    if (error) setError("");
   };
 
   const handleDigitChange = (fieldName) => (e) => {
@@ -66,6 +176,7 @@ export default function CardForm({ onCreate, submitLabel = "Submit Details" }) {
       ...prev,
       [fieldName]: value,
     }));
+    if (error) setError("");
   };
 
   const handleSubmit = async (e) => {
@@ -73,9 +184,24 @@ export default function CardForm({ onCreate, submitLabel = "Submit Details" }) {
     if (submitting) return;
 
     setError("");
+    setSubmittedName("");
+
+    const cleanRawName = sanitizeNameInput(formData.fullName).trim();
+    if (
+      !cleanRawName ||
+      cleanRawName.length < 2 ||
+      !NAME_ONLY_REGEX.test(cleanRawName)
+    ) {
+      setError(
+        "Please enter a valid name using letters only (no numbers or special characters).",
+      );
+      scrollToTopOfForm();
+      return;
+    }
 
     if (!PHONE_REGEX.test(formData.phone)) {
       setError("Please enter a valid 10-digit Indian mobile number.");
+      scrollToTopOfForm();
       return;
     }
 
@@ -84,74 +210,70 @@ export default function CardForm({ onCreate, submitLabel = "Submit Details" }) {
       !PHONE_REGEX.test(formData.emergencyNumber)
     ) {
       setError("Please enter a valid 10-digit Indian emergency number.");
+      scrollToTopOfForm();
       return;
     }
 
     try {
       setSubmitting(true);
-      const newCard = buildCard(formData);
+      const formattedFullName = combineNameWithPrefix(
+        formData.prefix,
+        cleanRawName,
+      );
+      const cleanDept = String(formData.department || "").trim();
+      const cleanVenture = String(formData.venture || "").trim();
+
+      const newCard = {
+        ...buildCard({
+          ...formData,
+          fullName: formattedFullName,
+          department: cleanDept,
+          dep: cleanDept,
+          venture: cleanVenture,
+          ventureName: cleanVenture,
+        }),
+        fullName: formattedFullName,
+        department: cleanDept,
+        dep: cleanDept,
+        venture: cleanVenture,
+        ventureName: cleanVenture,
+      };
 
       if (typeof onCreate === "function") {
         await onCreate(newCard);
       }
 
       setSubmittedName(
-        String(newCard?.fullName || formData.fullName || "").trim(),
+        String(newCard?.fullName || formattedFullName || "").trim(),
       );
       setFormData(EMPTY_FORM);
-      setShowSuccessPopup(true);
     } catch (submitErr) {
       console.error("Form submit error:", submitErr);
+      setSubmittedName("");
+
+      const dupMsg = formatTopDuplicateMessage(submitErr);
+      if (dupMsg) {
+        setError(dupMsg);
+        scrollToTopOfForm();
+        return;
+      }
+
       setError(
         submitErr?.message || "Unable to submit form. Please try again.",
       );
+      scrollToTopOfForm();
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-xl">
+    <div
+      ref={formTopRef}
+      className="relative scroll-mt-6 overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-xl"
+    >
       {/* SUBTLE GOLD ACCENT BAR */}
       <div className="h-1.5 w-full bg-gradient-to-r from-[#5B1B20] via-[#E2BA6E] to-[#5B1B20]" />
-
-      {/* CENTERED SUCCESS POPUP */}
-      {showSuccessPopup && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setShowSuccessPopup(false);
-            }
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 px-4 backdrop-blur-xs"
-        >
-          <div className="relative w-full max-w-sm overflow-hidden rounded-3xl border border-[#E2BA6E]/50 bg-white p-6 text-center shadow-2xl">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-              <CheckCircle2 className="h-7 w-7" />
-            </div>
-
-            <h3 className="text-lg font-extrabold text-[#321b1e]">
-              Form filled successfully!
-            </h3>
-
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              {submittedName
-                ? `Details for ${submittedName} have been submitted.`
-                : "Your details have been submitted."}
-            </p>
-
-            <button
-              type="button"
-              onClick={() => setShowSuccessPopup(false)}
-              className="mt-5 inline-flex w-full items-center justify-center rounded-xl bg-[#5B1B20] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#732328]"
-            >
-              OK
-            </button>
-          </div>
-        </div>
-      )}
 
       <div className="p-6 md:p-8">
         {/* HEADER */}
@@ -170,8 +292,29 @@ export default function CardForm({ onCreate, submitLabel = "Submit Details" }) {
           </div>
         </div>
 
-        {/* INLINE CONFIRMATION BANNER AFTER POPUP CLOSES */}
-        {submittedName && !showSuccessPopup && (
+        {/* TOP FORM ERROR MESSAGE (SHOWN AT TOP AFTER SCROLLING UP) */}
+        {error && (
+          <div
+            role="alert"
+            className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setError("")}
+              aria-label="Dismiss error"
+              className="rounded-lg p-1 text-rose-700 transition hover:bg-rose-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* INLINE CONFIRMATION BANNER ON SUCCESS ONLY */}
+        {!error && submittedName && (
           <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
@@ -189,13 +332,6 @@ export default function CardForm({ onCreate, submitLabel = "Submit Details" }) {
           </div>
         )}
 
-        {/* ERROR ALERT */}
-        {error && (
-          <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
-            {error}
-          </div>
-        )}
-
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* SECTION 1: PROFILE */}
           <div className="space-y-4">
@@ -206,16 +342,36 @@ export default function CardForm({ onCreate, submitLabel = "Submit Details" }) {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className={LABEL_CLASS}>Full Name</label>
-                <input
-                  type="text"
-                  name="fullName"
-                  value={formData.fullName}
-                  onChange={handleChange}
-                  placeholder="Enter your name"
-                  required
-                  disabled={submitting}
-                  className={INPUT_CLASS}
-                />
+                <div className="flex gap-2">
+                  <select
+                    name="prefix"
+                    value={formData.prefix}
+                    onChange={handleChange}
+                    disabled={submitting}
+                    aria-label="Name title"
+                    className="w-24 shrink-0 rounded-xl border border-slate-200 bg-white px-2.5 py-2.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-[#5B1B20] focus:ring-4 focus:ring-[#5B1B20]/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <option value="">Title</option>
+                    {NAME_PREFIXES.map((prefix) => (
+                      <option key={prefix} value={prefix}>
+                        {prefix}
+                      </option>
+                    ))}
+                  </select>
+
+                  <input
+                    type="text"
+                    name="fullName"
+                    value={formData.fullName}
+                    onChange={handleChange}
+                    onKeyDown={handleNameKeyDown}
+                    onPaste={handleNamePaste}
+                    placeholder="Letters only (e.g. Amit Kulkarni)"
+                    required
+                    disabled={submitting}
+                    className={INPUT_CLASS}
+                  />
+                </div>
               </div>
 
               <div>
@@ -230,6 +386,53 @@ export default function CardForm({ onCreate, submitLabel = "Submit Details" }) {
                   disabled={submitting}
                   className={INPUT_CLASS}
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className={LABEL_CLASS}>Department</label>
+                <select
+                  name="department"
+                  value={formData.department}
+                  onChange={handleChange}
+                  required
+                  disabled={submitting}
+                  className={`${INPUT_CLASS} bg-white font-semibold`}
+                >
+                  <option value="">Select department</option>
+                  {departmentList.map((dept) => {
+                    const label = typeof dept === "string" ? dept : dept.name;
+                    const key = typeof dept === "string" ? dept : dept.id;
+                    return (
+                      <option key={key} value={label}>
+                        {label}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label className={LABEL_CLASS}>Venture</label>
+                <select
+                  name="venture"
+                  value={formData.venture}
+                  onChange={handleChange}
+                  disabled={submitting}
+                  className={`${INPUT_CLASS} bg-white font-semibold`}
+                >
+                  <option value="">Select venture</option>
+                  {ventureList.map((v) => {
+                    const label = typeof v === "string" ? v : v.name;
+                    const key = typeof v === "string" ? v : v.id;
+                    return (
+                      <option key={key} value={label}>
+                        {label}
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
             </div>
 

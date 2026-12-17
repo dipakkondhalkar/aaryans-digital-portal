@@ -129,3 +129,89 @@ export async function fetchPublicCard(slugOrId) {
   if (!res.ok) return null;
   return await res.json();
 }
+
+/* =========================================================
+   DEPARTMENTS API
+   ========================================================= */
+
+export async function fetchDepartments() {
+  const res = await fetch(`${API_URL}/api/departments`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to load departments");
+  return Array.isArray(data) ? data : [];
+}
+
+export async function createDepartmentApi(name) {
+  const res = await fetch(`${API_URL}/api/departments`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ name }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to create department");
+  return data;
+}
+
+export async function updateDepartmentApi(id, name) {
+  const res = await fetch(`${API_URL}/api/departments/${id}`, {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ name }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to update department");
+  return data;
+}
+
+export async function deleteDepartmentApi(id) {
+  const res = await fetch(`${API_URL}/api/departments/${id}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to delete department");
+  return data;
+}
+
+/* =========================================================
+   VENTURES API
+   ========================================================= */
+
+export async function fetchVentures() {
+  const res = await fetch(`${API_URL}/api/ventures`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to load ventures");
+  return Array.isArray(data) ? data : [];
+}
+
+export async function createVentureApi(name) {
+  const res = await fetch(`${API_URL}/api/ventures`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ name }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to create venture");
+  return data;
+}
+
+export async function updateVentureApi(id, name) {
+  const res = await fetch(`${API_URL}/api/ventures/${id}`, {
+    method: "PUT",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ name }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to update venture");
+  return data;
+}
+
+export async function deleteVentureApi(id) {
+  const res = await fetch(`${API_URL}/api/ventures/${id}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || "Failed to delete venture");
+  return data;
+}

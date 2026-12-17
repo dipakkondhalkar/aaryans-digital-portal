@@ -9,8 +9,10 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Building2,
 } from "lucide-react";
 
+import ConfirmDeleteModal from "./ConfirmDeleteModal";
 import { getShortCardUrl } from "../utils/card";
 
 const STATUS_TABS = [
@@ -32,18 +34,25 @@ export default function CardDatabase({
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
+  const [cardToDelete, setCardToDelete] = useState(null);
+  const [deletingCard, setDeletingCard] = useState(false);
 
   const safeCards = Array.isArray(cards) ? cards : [];
   const query = search.trim().toLowerCase();
 
   const filteredCards = safeCards.filter((card) => {
     const displayName = card.fullName || card.full_name || "";
+    const departmentValue = card.department || card.dep || "";
+    const ventureValue =
+      card.venture || card.ventureName || card.venture_name || "";
     const normalizedStatus = String(card.status || "approved").toLowerCase();
     const matchesTab = activeTab === "all" || normalizedStatus === activeTab;
 
     const matchesQuery =
       !query ||
       String(displayName).toLowerCase().includes(query) ||
+      String(departmentValue).toLowerCase().includes(query) ||
+      String(ventureValue).toLowerCase().includes(query) ||
       String(card.email || "")
         .toLowerCase()
         .includes(query) ||
@@ -68,6 +77,18 @@ export default function CardDatabase({
     startIndex,
     startIndex + PAGE_SIZE,
   );
+
+  const handleConfirmDelete = async () => {
+    if (!cardToDelete || deletingCard) return;
+
+    setDeletingCard(true);
+    try {
+      await onDelete?.(cardToDelete.id);
+      setCardToDelete(null);
+    } finally {
+      setDeletingCard(false);
+    }
+  };
 
   const renderStatusPill = (status = "approved") => {
     const normalized = String(status).toLowerCase();
@@ -104,7 +125,7 @@ export default function CardDatabase({
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search name, ID or email..."
+              placeholder="Search name, dept, venture, ID or email..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50/60 pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-800 outline-none focus:border-slate-400 focus:bg-white transition"
@@ -144,6 +165,7 @@ export default function CardDatabase({
       <div className="space-y-2">
         {paginatedCards.map((card) => {
           const displayName = card.fullName || card.full_name || "";
+          const departmentValue = card.department || card.dep || "";
           const normalizedStatus = String(
             card.status || "approved",
           ).toLowerCase();
@@ -165,6 +187,12 @@ export default function CardDatabase({
                     {card.title && (
                       <span className="text-xs text-slate-500 truncate">
                         · {card.title}
+                      </span>
+                    )}
+                    {departmentValue && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                        <Building2 className="h-3 w-3 text-[#5B1B20]" />
+                        {departmentValue}
                       </span>
                     )}
                   </div>
@@ -256,7 +284,7 @@ export default function CardDatabase({
 
                     <button
                       type="button"
-                      onClick={() => onDelete(card.id)}
+                      onClick={() => setCardToDelete(card)}
                       className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-rose-600 hover:bg-rose-50 transition"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -324,6 +352,23 @@ export default function CardDatabase({
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        isOpen={Boolean(cardToDelete)}
+        title="Delete Card Record"
+        message="Are you sure you want to delete this card record? This action cannot be undone."
+        itemName={
+          cardToDelete
+            ? `${cardToDelete.fullName || cardToDelete.full_name || "Card"}${
+                cardToDelete.email ? ` (${cardToDelete.email})` : ""
+              }`
+            : ""
+        }
+        confirmText="Delete Card"
+        loading={deletingCard}
+        onConfirm={handleConfirmDelete}
+        onClose={() => !deletingCard && setCardToDelete(null)}
+      />
     </div>
   );
 }

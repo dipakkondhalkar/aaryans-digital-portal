@@ -33,6 +33,11 @@ export default function BusinessCard({
   const email = card.email || "";
   const phone = card.phone || "";
   const address = card.address || "";
+  const trimmedAddress = String(address).trim();
+  const isShortAddress =
+    trimmedAddress.length > 0 &&
+    trimmedAddress.length <= 24 &&
+    !/\r?\n/.test(trimmedAddress);
   const bloodGroup = card.bloodGroup || card.blood_group || "";
   const emergencyNumber = card.emergencyNumber || card.emergency_number || "";
   const website = COMPANY_WEBSITE || "www.aaryans.group";
@@ -394,19 +399,15 @@ export default function BusinessCard({
                 </a>
               )}
 
-              {/* ADDRESS (wraps to next line only when long) */}
+              {/* ADDRESS (centered right in front of icon when short; wraps when long) */}
               {address && (
                 <div
-                  className="
-                    flex
-                    min-w-0
-                    items-start
-                    gap-1.5
-                  "
+                  className={`flex min-w-0 gap-1.5 ${
+                    isShortAddress ? "items-center" : "items-start"
+                  }`}
                 >
                   <div
-                    className="
-                      mt-0.5
+                    className={`
                       flex
                       h-7
                       w-7
@@ -420,7 +421,8 @@ export default function BusinessCard({
                       lg:h-6
                       lg:w-6
                       lg:rounded-[7px]
-                    "
+                      ${isShortAddress ? "" : "mt-0.5"}
+                    `}
                   >
                     <MapPin
                       className="
@@ -435,19 +437,18 @@ export default function BusinessCard({
                   </div>
 
                   <span
-                    className="
+                    className={`
                       min-w-0
                       flex-1
                       whitespace-pre-line
                       break-words
                       text-[10px]
                       font-medium
-                      leading-3.5
                       text-[#444444]
 
                       lg:text-[8.5px]
-                      lg:leading-3.5
-                    "
+                      ${isShortAddress ? "leading-none" : "leading-3.5"}
+                    `}
                   >
                     {address}
                   </span>

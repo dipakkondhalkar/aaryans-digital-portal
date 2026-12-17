@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import AdminHeader from "../components/AdminHeader";
 import CardForm from "../components/CardForm";
@@ -6,6 +6,8 @@ import CardDatabase from "../components/CardDatabase";
 import ViewCardModal from "../components/ViewCardModal";
 import EditCardModal from "../components/EditCardModal";
 import CredentialsModal from "../components/CredentialsModal";
+import DepartmentsModal from "../components/DepartmentsModal";
+import VenturesModal from "../components/VenturesModal";
 import SuccessToast from "../components/SuccessToast";
 import { PHONE_REGEX } from "../config";
 import {
@@ -15,6 +17,14 @@ import {
   updateCardStatusApi,
   deleteCardApi,
   updateAdminCredentials,
+  fetchDepartments,
+  createDepartmentApi,
+  updateDepartmentApi,
+  deleteDepartmentApi,
+  fetchVentures,
+  createVentureApi,
+  updateVentureApi,
+  deleteVentureApi,
 } from "../lib/api";
 
 const AUTO_SYNC_INTERVAL_MS = 12000;
@@ -30,18 +40,73 @@ export default function Dashboard({
   const [viewCard, setViewCard] = useState(null);
   const [editingCard, setEditingCard] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showDepartments, setShowDepartments] = useState(false);
+  const [showVentures, setShowVentures] = useState(false);
+  const [departments, setDepartments] = useState([]);
+  const [ventures, setVentures] = useState([]);
   const [isMutating, setIsMutating] = useState(false);
   const [success, setSuccess] = useState("");
+  const toastTimerRef = useRef(null);
 
-  const showSuccess = (message) => {
+  const showSuccess = useCallback((message) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setSuccess(message);
-    setTimeout(() => {
+    toastTimerRef.current = window.setTimeout(() => {
       setSuccess("");
+      toastTimerRef.current = null;
     }, 3000);
-  };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const loadDepartments = useCallback(async () => {
+    try {
+      const list = await fetchDepartments();
+      if (Array.isArray(list)) {
+        setDepartments(list);
+      }
+    } catch (err) {
+      console.error("Failed to load departments:", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDepartments();
+  }, [loadDepartments]);
+
+  const loadVentures = useCallback(async () => {
+    try {
+      const list = await fetchVentures();
+      if (Array.isArray(list)) {
+        setVentures(list);
+      }
+    } catch (err) {
+      console.error("Failed to load ventures:", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadVentures();
+  }, [loadVentures]);
 
   const syncCardsSilently = useCallback(async () => {
-    if (isMutating || editingCard || showSettings) return;
+    if (
+      isMutating ||
+      editingCard ||
+      showSettings ||
+      showDepartments ||
+      showVentures
+    ) {
+      return;
+    }
 
     try {
       const latestCards = await fetchAllCards();
@@ -51,7 +116,14 @@ export default function Dashboard({
     } catch (err) {
       console.error("Background card sync failed:", err);
     }
-  }, [isMutating, editingCard, showSettings, setCards]);
+  }, [
+    isMutating,
+    editingCard,
+    showSettings,
+    showDepartments,
+    showVentures,
+    setCards,
+  ]);
 
   useEffect(() => {
     syncCardsSilently();
@@ -94,8 +166,9 @@ export default function Dashboard({
 
   const saveEdit = async (updatedCard) => {
     if (!PHONE_REGEX.test(updatedCard.phone)) {
-      showSuccess("Phone must contain 10 valid digits.");
-      return;
+      const message = "Phone must contain 10 valid digits.";
+      showSuccess(message);
+      throw new Error(message);
     }
 
     setIsMutating(true);
@@ -108,6 +181,7 @@ export default function Dashboard({
       showSuccess("Card details updated successfully!");
     } catch (err) {
       showSuccess(err.message);
+      throw err;
     } finally {
       setIsMutating(false);
     }
@@ -165,6 +239,123 @@ export default function Dashboard({
       showSuccess("Admin credentials and recovery email updated!");
     } catch (err) {
       showSuccess(err.message);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleAddDepartment = async (name) => {
+    setIsMutating(true);
+    try {
+      await createDepartmentApi(name);
+      await loadDepartments();
+      showSuccess("Department added successfully!");
+    } catch (err) {
+      showSuccess(err.message);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleRenameDepartment = async (id, name) => {
+    setIsMutating(true);
+    try {
+      const result = await updateDepartmentApi(id, name);
+      await loadDepartments();
+      if (result?.previousName) {
+        setCards((previous) =>
+          previous.map((card) => {
+            const currentDept = String(
+              card.department || card.dep || "",
+            ).trim();
+            if (
+              currentDept.toLowerCase() ===
+              String(result.previousName).toLowerCase()
+            ) {
+              return { ...card, department: name, dep: name };
+            }
+            return card;
+          }),
+        );
+      }
+      showSuccess("Department updated successfully!");
+    } catch (err) {
+      showSuccess(err.message);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleDeleteDepartment = async (id) => {
+    setIsMutating(true);
+    try {
+      await deleteDepartmentApi(id);
+      await loadDepartments();
+      showSuccess("Department deleted successfully!");
+    } catch (err) {
+      showSuccess(err.message);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleAddVenture = async (name) => {
+    setIsMutating(true);
+    try {
+      await createVentureApi(name);
+      await loadVentures();
+      showSuccess("Venture added successfully!");
+    } catch (err) {
+      showSuccess(err.message);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleRenameVenture = async (id, name) => {
+    setIsMutating(true);
+    try {
+      const result = await updateVentureApi(id, name);
+      await loadVentures();
+      if (result?.previousName) {
+        setCards((previous) =>
+          previous.map((card) => {
+            const currentVenture = String(
+              card.venture || card.ventureName || "",
+            ).trim();
+            if (
+              currentVenture.toLowerCase() ===
+              String(result.previousName).toLowerCase()
+            ) {
+              return { ...card, venture: name, ventureName: name };
+            }
+            return card;
+          }),
+        );
+      }
+      showSuccess("Venture updated successfully!");
+    } catch (err) {
+      showSuccess(err.message);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const handleDeleteVenture = async (id) => {
+    setIsMutating(true);
+    try {
+      await deleteVentureApi(id);
+      await loadVentures();
+      showSuccess("Venture deleted successfully!");
+    } catch (err) {
+      showSuccess(err.message);
+      throw err;
     } finally {
       setIsMutating(false);
     }
@@ -175,13 +366,19 @@ export default function Dashboard({
       <SuccessToast message={success} onClose={() => setSuccess("")} />
 
       <AdminHeader
+        onOpenDepartments={() => setShowDepartments(true)}
+        onOpenVentures={() => setShowVentures(true)}
         onOpenCredentials={() => setShowSettings(true)}
         onLogout={onLogout}
       />
 
       <div className="max-w-[1600px] mx-auto p-4 md:p-8 grid lg:grid-cols-2 gap-8 items-start">
         <div className="max-w-xl w-full mx-auto">
-          <CardForm onCreate={createCard} />
+          <CardForm
+            departments={departments}
+            ventures={ventures}
+            onCreate={createCard}
+          />
         </div>
 
         <div className="max-w-6xl w-full min-w-0">
@@ -207,8 +404,30 @@ export default function Dashboard({
         <EditCardModal
           key={editingCard.id}
           card={editingCard}
+          departments={departments}
+          ventures={ventures}
           onSave={saveEdit}
           onClose={() => setEditingCard(null)}
+        />
+      )}
+
+      {showDepartments && (
+        <DepartmentsModal
+          departments={departments}
+          onAdd={handleAddDepartment}
+          onRename={handleRenameDepartment}
+          onDelete={handleDeleteDepartment}
+          onClose={() => setShowDepartments(false)}
+        />
+      )}
+
+      {showVentures && (
+        <VenturesModal
+          ventures={ventures}
+          onAdd={handleAddVenture}
+          onRename={handleRenameVenture}
+          onDelete={handleDeleteVenture}
+          onClose={() => setShowVentures(false)}
         />
       )}
 

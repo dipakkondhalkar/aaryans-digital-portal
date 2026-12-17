@@ -232,6 +232,17 @@ const drawVectorIcon = (ctx, type, cx, cy, size, color = "#F8F3EC") => {
     ctx.beginPath();
     ctx.arc(cx + r * 0.55, cy - r * 0.55, r * 0.22, 0, Math.PI * 2);
     ctx.fill();
+  } else if (type === "dept") {
+    const w = half * 1.65;
+    const h = half * 1.75;
+    const x = cx - w / 2;
+    const y = cy - h / 2;
+
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillRect(x + w * 0.22, y + h * 0.22, w * 0.18, h * 0.16);
+    ctx.fillRect(x + w * 0.6, y + h * 0.22, w * 0.18, h * 0.16);
+    ctx.fillRect(x + w * 0.22, y + h * 0.52, w * 0.18, h * 0.16);
+    ctx.fillRect(x + w * 0.6, y + h * 0.52, w * 0.18, h * 0.16);
   }
 
   ctx.restore();
@@ -377,6 +388,7 @@ export default function PublicCardView() {
     return {
       fullName: sourceCard?.fullName || sourceCard?.full_name || "",
       title: sourceCard?.title || "",
+      department: sourceCard?.department || sourceCard?.dep || "",
       email: sourceCard?.email || "",
       phone: sourceCard?.phone || "",
       address: sourceCard?.address || "",
@@ -406,12 +418,14 @@ export default function PublicCardView() {
     const measureCanvas = document.createElement("canvas");
     const mCtx = measureCanvas.getContext("2d");
 
-    // Measure white name box height dynamically
+    // Measure white name, designation, and department box height dynamically
     const nameBoxTop = 198;
     const nameMaxWidth = width - 116;
     const nameLineHeight = 32;
     const titleMaxWidth = width - 120;
     const titleLineHeight = 22;
+    const deptMaxWidth = width - 168;
+    const deptLineHeight = 16;
 
     mCtx.font = `800 26px ${CARD_FONT}`;
     const nameLines = measureWrappedLines(
@@ -427,14 +441,31 @@ export default function PublicCardView() {
       : [];
     const effectiveTitleLines = titleLines.length;
 
+    mCtx.font = `600 13px ${CARD_FONT}`;
+    const deptLines = fields.department
+      ? measureWrappedLines(mCtx, fields.department, deptMaxWidth)
+      : [];
+    const effectiveDeptLines = deptLines.length;
+    const deptPillHeight =
+      effectiveDeptLines > 0
+        ? Math.max(26, 10 + effectiveDeptLines * deptLineHeight)
+        : 0;
+
+    const goldLineY =
+      nameBoxTop + 22 + effectiveNameLines * nameLineHeight + 14;
+    const titleStartY = goldLineY + 12 + 15;
+    const deptTopY =
+      effectiveTitleLines > 0
+        ? goldLineY + 12 + effectiveTitleLines * titleLineHeight + 12
+        : goldLineY + 14;
+
     const nameBoxHeight =
-      22 +
-      effectiveNameLines * nameLineHeight +
-      14 +
-      3 +
-      (effectiveTitleLines > 0
-        ? 12 + effectiveTitleLines * titleLineHeight
-        : 0) +
+      (effectiveDeptLines > 0
+        ? deptTopY + deptPillHeight
+        : effectiveTitleLines > 0
+          ? goldLineY + 12 + effectiveTitleLines * titleLineHeight
+          : goldLineY + 3) -
+      nameBoxTop +
       20;
 
     const maroonBottomY = nameBoxTop + nameBoxHeight + 24;
@@ -488,10 +519,13 @@ export default function PublicCardView() {
     mCtx.font = `500 13.5px ${CARD_FONT}`;
     if (fields.address) {
       const lines = measureWrappedLines(mCtx, fields.address, leftTextWidth);
+      const isSingleLineShort =
+        lines.length === 1 && String(fields.address).trim().length <= 24;
       leftItems.push({
         iconType: "pin",
         lines,
         font: `500 13.5px ${CARD_FONT}`,
+        centerSingleLine: isSingleLineShort,
         height: Math.max(leftBadgeSize, lines.length * leftLineHeight + 4),
       });
     }
@@ -637,7 +671,7 @@ export default function PublicCardView() {
     ctx.fillRect(-3.5, -3.5, 7, 7);
     ctx.restore();
 
-    // White name & designation card
+    // White name, designation & department card
     ctx.shadowColor = "rgba(0,0,0,0.16)";
     ctx.shadowBlur = 16;
 
@@ -659,8 +693,6 @@ export default function PublicCardView() {
       "center",
     );
 
-    const goldLineY =
-      nameBoxTop + 22 + effectiveNameLines * nameLineHeight + 14;
     ctx.fillStyle = "#E2BA6E";
     roundedRect(ctx, width / 2 - 24, goldLineY, 48, 3, 1.5);
     ctx.fill();
@@ -672,8 +704,58 @@ export default function PublicCardView() {
         ctx,
         titleLines,
         width / 2,
-        goldLineY + 12 + 15,
+        titleStartY,
         titleLineHeight,
+        "center",
+      );
+    }
+
+    if (effectiveDeptLines > 0) {
+      ctx.font = `600 13px ${CARD_FONT}`;
+      const maxDeptLineWidth = Math.max(
+        ...deptLines.map((line) => ctx.measureText(line).width),
+      );
+      const pillWidth = Math.min(
+        width - 112,
+        Math.max(96, maxDeptLineWidth + 44),
+      );
+      const pillX = (width - pillWidth) / 2;
+
+      roundedRect(
+        ctx,
+        pillX,
+        deptTopY,
+        pillWidth,
+        deptPillHeight,
+        deptPillHeight / 2,
+      );
+      ctx.fillStyle = "#FAF8F4";
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = "#E6DDD2";
+      ctx.stroke();
+
+      const textCenterX = pillX + 24 + (pillWidth - 34) / 2;
+      drawVectorIcon(
+        ctx,
+        "dept",
+        pillX + 15,
+        deptTopY + deptPillHeight / 2,
+        12.5,
+        "#B8862D",
+      );
+
+      ctx.fillStyle = "#681F22";
+      const deptFirstLineY =
+        deptTopY +
+        (deptPillHeight - effectiveDeptLines * deptLineHeight) / 2 +
+        11;
+      drawLinesBlock(
+        ctx,
+        deptLines,
+        textCenterX,
+        deptFirstLineY,
+        deptLineHeight,
         "center",
       );
     }
@@ -696,11 +778,14 @@ export default function PublicCardView() {
 
       ctx.fillStyle = "#444444";
       ctx.font = item.font;
+      const textStartY = item.centerSingleLine
+        ? leftCursorY + leftBadgeSize / 2 + 4.5
+        : leftCursorY + 14;
       drawLinesBlock(
         ctx,
         item.lines,
         leftTextX,
-        leftCursorY + 14,
+        textStartY,
         leftLineHeight,
         "left",
       );
@@ -815,7 +900,8 @@ export default function PublicCardView() {
     const fields = getNormalizedFields(card);
     const fileName = `${getFileBaseName(fields)}-business-card.png`;
     const shareTitle = `${fields.fullName || "Business Card"} - Aaryans Group`;
-    const shareText = `${fields.fullName || "Business Card"}${fields.title ? ` - ${fields.title}` : ""}`;
+    const deptSuffix = fields.department ? ` (${fields.department})` : "";
+    const shareText = `${fields.fullName || "Business Card"}${deptSuffix}${fields.title ? ` - ${fields.title}` : ""}`;
     const shareUrl = window.location.href;
 
     try {
@@ -907,6 +993,7 @@ export default function PublicCardView() {
     }
 
     const notes = [
+      fields.department ? `Department: ${fields.department}` : "",
       fields.bloodGroup ? `Blood Group: ${fields.bloodGroup}` : "",
       fields.emergencyNumber
         ? `Emergency Contact: +91 ${fields.emergencyNumber}`

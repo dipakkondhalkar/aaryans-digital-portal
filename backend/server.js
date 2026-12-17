@@ -14,6 +14,7 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const jwtSecret = process.env.JWT_SECRET || "dev-only-change-jwt-secret";
 const emailRecoveryStore = new Map();
 
 const allowedOrigins = (
@@ -37,6 +38,7 @@ app.use(
   }),
 );
 app.use(express.json());
+
 const mailTransporter =
   process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
     ? nodemailer.createTransport({
@@ -63,13 +65,13 @@ function buildTotpInstance(username, base32Secret) {
 
 function hashRecoveryCode(adminId, code) {
   return crypto
-    .createHmac("sha256", process.env.JWT_SECRET)
+    .createHmac("sha256", jwtSecret)
     .update(`${adminId}:${code}`)
     .digest("hex");
 }
 
 function verifyPendingAdminToken(pendingToken) {
-  const decoded = jwt.verify(pendingToken, process.env.JWT_SECRET, {
+  const decoded = jwt.verify(pendingToken, jwtSecret, {
     algorithms: ["HS256"],
   });
   if (decoded?.stage !== "totp_pending" || !decoded?.id) {
@@ -120,15 +122,37 @@ async function sendRecoveryOtpEmail(recipient, code) {
   throw new Error("Email recovery is not configured on the server.");
 }
 
+async function ensureVenturesSchema() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ventures (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(120) NOT NULL UNIQUE,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  const [columns] = await pool.query(
+    "SHOW COLUMNS FROM business_cards LIKE 'venture'",
+  );
+  if (!Array.isArray(columns) || columns.length === 0) {
+    await pool.query(
+      "ALTER TABLE business_cards ADD COLUMN venture VARCHAR(120) NULL",
+    );
+  }
+}
+
 function mapCardRow(row) {
   if (!row) return null;
   const dept = row.department || row.dep || "";
+  const ventureName = row.venture || row.venture_name || "";
   return {
     id: row.id,
     fullName: row.full_name,
     title: row.title,
     department: dept,
     dep: dept,
+    venture: ventureName,
+    ventureName,
     email: row.email || "",
     phone: row.phone || "",
     address: row.address || "",
@@ -193,14 +217,28 @@ async function findDuplicateCard({ phone, email, excludeId = null }) {
 }
 
 function formatDuplicateMessage(dup) {
-  if (!dup) return "A card with these details already exists.";
+  if (!dup) {
+    return "Already exist: this email or mobile number is already registered.";
+  }
   if (dup.field === "both") {
-    return "A card with this phone number and email address already exists.";
+    return "Already exist: this email and mobile number are already registered.";
   }
   if (dup.field === "phone") {
-    return "A card with this phone number already exists.";
+    return "Already exist: this mobile number is already registered.";
   }
-  return "A card with this email address already exists.";
+  return "Already exist: this email is already registered.";
+}
+
+function getSqlDuplicateMessage(err) {
+  const details =
+    `${err?.sqlMessage || ""} ${err?.message || ""}`.toLowerCase();
+  if (details.includes("email")) {
+    return "Already exist: this email is already registered.";
+  }
+  if (details.includes("phone")) {
+    return "Already exist: this mobile number is already registered.";
+  }
+  return "Already exist: this email or mobile number is already registered.";
 }
 
 /* =========================================================
@@ -244,7 +282,7 @@ app.post("/api/admin/login", async (req, res) => {
     const totp = buildTotpInstance(admin.username, secretBase32);
     const pendingToken = jwt.sign(
       { id: admin.id, username: admin.username, stage: "totp_pending" },
-      process.env.JWT_SECRET,
+      jwtSecret,
       { algorithm: "HS256", expiresIn: "5m" },
     );
 
@@ -423,7 +461,7 @@ app.post("/api/admin/verify-otp", async (req, res) => {
 
     const token = jwt.sign(
       { id: admin.id, username: admin.username },
-      process.env.JWT_SECRET,
+      jwtSecret,
       { algorithm: "HS256", expiresIn: "7d" },
     );
 
@@ -510,6 +548,231 @@ app.put("/api/admin/credentials", requireAdmin, async (req, res) => {
 });
 
 /* =========================================================
+2B. DEPARTMENTS — LIST, CREATE, RENAME & DELETE
+   ========================================================= */
+app.get("/api/departments", async (_req, res) => {
+  try {
+    const [rows] = await pool.query(
+      "SELECT id, name FROM departments ORDER BY name ASC",
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error("Fetch departments error:", err);
+    res.status(500).json({ message: "Failed to load departments." });
+  }
+});
+
+app.post("/api/departments", requireAdmin, async (req, res) => {
+  try {
+    const cleanName = String(req.body?.name || "").trim();
+    if (!cleanName) {
+      return res.status(400).json({ message: "Department name is required." });
+    }
+    if (cleanName.length > 120) {
+      return res
+        .status(400)
+        .json({ message: "Department name must be 120 characters or fewer." });
+    }
+
+    const [existing] = await pool.query(
+      "SELECT id, name FROM departments WHERE LOWER(name) = LOWER(?) LIMIT 1",
+      [cleanName],
+    );
+    if (existing[0]) {
+      return res.status(409).json({ message: "Department already exists." });
+    }
+
+    const [result] = await pool.query(
+      "INSERT INTO departments (name) VALUES (?)",
+      [cleanName],
+    );
+    res.status(201).json({ id: result.insertId, name: cleanName });
+  } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "Department already exists." });
+    }
+    console.error("Create department error:", err);
+    res.status(500).json({ message: "Failed to create department." });
+  }
+});
+
+app.put("/api/departments/:id", requireAdmin, async (req, res) => {
+  try {
+    const cleanName = String(req.body?.name || "").trim();
+    if (!cleanName) {
+      return res.status(400).json({ message: "Department name is required." });
+    }
+
+    const [existingRows] = await pool.query(
+      "SELECT id, name FROM departments WHERE id = ?",
+      [req.params.id],
+    );
+    if (!existingRows[0]) {
+      return res.status(404).json({ message: "Department not found." });
+    }
+
+    const oldName = existingRows[0].name;
+
+    await pool.query("UPDATE departments SET name = ? WHERE id = ?", [
+      cleanName,
+      req.params.id,
+    ]);
+
+    await pool.query(
+      "UPDATE business_cards SET department = ? WHERE LOWER(TRIM(department)) = LOWER(?)",
+      [cleanName, oldName],
+    );
+
+    res.json({
+      id: existingRows[0].id,
+      name: cleanName,
+      previousName: oldName,
+    });
+  } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res
+        .status(409)
+        .json({ message: "Department name already exists." });
+    }
+    console.error("Update department error:", err);
+    res.status(500).json({ message: "Failed to update department." });
+  }
+});
+
+app.delete("/api/departments/:id", requireAdmin, async (req, res) => {
+  try {
+    const [result] = await pool.query("DELETE FROM departments WHERE id = ?", [
+      req.params.id,
+    ]);
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: "Department not found." });
+    }
+    res.json({ message: "Department deleted." });
+  } catch (err) {
+    console.error("Delete department error:", err);
+    res.status(500).json({ message: "Failed to delete department." });
+  }
+});
+
+/* =========================================================
+2C. VENTURES — LIST, CREATE, RENAME & DELETE
+   ========================================================= */
+app.get("/api/ventures", async (_req, res) => {
+  try {
+    await ensureVenturesSchema();
+    const [rows] = await pool.query(
+      "SELECT id, name FROM ventures ORDER BY name ASC",
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error("Fetch ventures error:", err);
+    res
+      .status(500)
+      .json({ message: err?.message || "Failed to fetch ventures." });
+  }
+});
+
+app.post("/api/ventures", requireAdmin, async (req, res) => {
+  try {
+    await ensureVenturesSchema();
+    const name = String(req.body?.name || "").trim();
+    if (!name) {
+      return res.status(400).json({ message: "Venture name is required." });
+    }
+    if (name.length > 120) {
+      return res
+        .status(400)
+        .json({ message: "Venture name must be 120 characters or fewer." });
+    }
+
+    const [existing] = await pool.query(
+      "SELECT id, name FROM ventures WHERE LOWER(name) = LOWER(?) LIMIT 1",
+      [name],
+    );
+    if (existing[0]) {
+      return res.status(409).json({ message: "Venture already exist." });
+    }
+
+    const [result] = await pool.query(
+      "INSERT INTO ventures (name) VALUES (?)",
+      [name],
+    );
+    res.status(201).json({ id: result.insertId, name });
+  } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "Venture already exist." });
+    }
+    console.error("Create venture error:", err);
+    res
+      .status(500)
+      .json({ message: err?.message || "Failed to create venture." });
+  }
+});
+
+app.put("/api/ventures/:id", requireAdmin, async (req, res) => {
+  try {
+    await ensureVenturesSchema();
+    const name = String(req.body?.name || "").trim();
+    if (!name) {
+      return res.status(400).json({ message: "Venture name is required." });
+    }
+    if (name.length > 120) {
+      return res
+        .status(400)
+        .json({ message: "Venture name must be 120 characters or fewer." });
+    }
+
+    const [existingRows] = await pool.query(
+      "SELECT id, name FROM ventures WHERE id = ?",
+      [req.params.id],
+    );
+    if (!existingRows[0]) {
+      return res.status(404).json({ message: "Venture not found." });
+    }
+
+    const oldName = existingRows[0].name;
+
+    await pool.query("UPDATE ventures SET name = ? WHERE id = ?", [
+      name,
+      req.params.id,
+    ]);
+
+    await pool.query(
+      "UPDATE business_cards SET venture = ? WHERE LOWER(TRIM(venture)) = LOWER(?)",
+      [name, oldName],
+    );
+
+    res.json({ id: existingRows[0].id, name, previousName: oldName });
+  } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "Venture already exist." });
+    }
+    console.error("Update venture error:", err);
+    res
+      .status(500)
+      .json({ message: err?.message || "Failed to update venture." });
+  }
+});
+
+app.delete("/api/ventures/:id", requireAdmin, async (req, res) => {
+  try {
+    await ensureVenturesSchema();
+    const [result] = await pool.query("DELETE FROM ventures WHERE id = ?", [
+      req.params.id,
+    ]);
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: "Venture not found." });
+    }
+    res.json({ deleted: true, message: "Venture deleted." });
+  } catch (err) {
+    console.error("Delete venture error:", err);
+    res
+      .status(500)
+      .json({ message: err?.message || "Failed to delete venture." });
+  }
+});
+
+/* =========================================================
 3. GET ALL CARDS FOR ADMIN DASHBOARD (Protected)
    ========================================================= */
 app.get("/api/cards", requireAdmin, async (_req, res) => {
@@ -529,11 +792,16 @@ app.get("/api/cards", requireAdmin, async (_req, res) => {
    ========================================================= */
 app.post("/api/cards", requireAdmin, async (req, res) => {
   try {
+    await ensureVenturesSchema();
     const {
       id,
       fullName,
       full_name,
       title,
+      department,
+      dep,
+      venture,
+      venture_name,
       email,
       phone,
       address,
@@ -546,16 +814,30 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
 
     const cleanName = String(fullName || full_name || "").trim();
     const cleanTitle = String(title || "").trim();
-    const cleanPhone = String(phone || "").trim();
+    const cleanDepartment = String(department ?? dep ?? "").trim();
+    const cleanVenture = String(venture ?? venture_name ?? "").trim();
+    const cleanPhone = normalizePhone10(phone);
+    const cleanEmail = normalizeEmail(email);
     const cleanBlood = String(bloodGroup || blood_group || "").trim();
     const cleanEmergency = String(
       emergencyNumber || emergency_number || "",
     ).trim();
 
-    if (!cleanName || !cleanTitle || !cleanPhone) {
-      return res
-        .status(400)
-        .json({ message: "Full name, designation, and phone are required." });
+    if (!cleanName || !cleanTitle || cleanPhone.length !== 10) {
+      return res.status(400).json({
+        message:
+          "Full name, designation, and a valid 10-digit phone number are required.",
+      });
+    }
+
+    const duplicate = await findDuplicateCard({
+      phone: cleanPhone,
+      email: cleanEmail,
+    });
+    if (duplicate) {
+      return res.status(409).json({
+        message: formatDuplicateMessage(duplicate),
+      });
     }
 
     const cardId = id || String(Date.now());
@@ -565,13 +847,15 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
 
     await pool.query(
       `INSERT INTO business_cards
-         (id, full_name, title, email, phone, address, blood_group, emergency_number, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, full_name, title, department, venture, email, phone, address, blood_group, emergency_number, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         cardId,
         cleanName,
         cleanTitle,
-        email ? String(email).trim() : "",
+        cleanDepartment || null,
+        cleanVenture || null,
+        cleanEmail,
         cleanPhone,
         address ? String(address).trim() : "",
         cleanBlood || null,
@@ -586,6 +870,11 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
     );
     res.status(201).json(mapCardRow(rows[0]));
   } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({
+        message: getSqlDuplicateMessage(err),
+      });
+    }
     console.error("Create card error:", err);
     res.status(500).json({ message: err?.message || "Failed to save card." });
   }
@@ -596,12 +885,15 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
    ========================================================= */
 app.put("/api/cards/:id", requireAdmin, async (req, res) => {
   try {
+    await ensureVenturesSchema();
     const {
       fullName,
       full_name,
       title,
       department,
       dep,
+      venture,
+      venture_name,
       email,
       phone,
       address,
@@ -628,7 +920,13 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
       fullName || full_name || existingRows[0].full_name || "",
     ).trim();
     const cleanTitle = String(title || existingRows[0].title || "").trim();
-    const cleanPhone = String(phone || existingRows[0].phone || "").trim();
+    const cleanPhone = normalizePhone10(
+      phone !== undefined ? phone : existingRows[0].phone || "",
+    );
+    const nextEmail =
+      email !== undefined
+        ? normalizeEmail(email)
+        : normalizeEmail(existingRows[0].email);
     const cleanBlood = String(
       bloodGroup ?? blood_group ?? existingRows[0].blood_group ?? "",
     ).trim();
@@ -638,24 +936,42 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
         existingRows[0].emergency_number ??
         "",
     ).trim();
-
-    // <-- Paste your snippet right here -->
     const cleanDepartment = String(
       department ?? dep ?? existingRows[0]?.department ?? "",
     ).trim();
+    const cleanVenture = String(
+      venture ?? venture_name ?? existingRows[0]?.venture ?? "",
+    ).trim();
+
+    if (!cleanName || !cleanTitle || cleanPhone.length !== 10) {
+      return res.status(400).json({
+        message:
+          "Full name, designation, and a valid 10-digit phone number are required.",
+      });
+    }
+
+    const duplicate = await findDuplicateCard({
+      phone: cleanPhone,
+      email: nextEmail,
+      excludeId: req.params.id,
+    });
+    if (duplicate) {
+      return res.status(409).json({
+        message: formatDuplicateMessage(duplicate),
+      });
+    }
 
     await pool.query(
       `UPDATE business_cards
-       SET full_name = ?, title = ?, department = ?, email = ?, phone = ?, address = ?,
+       SET full_name = ?, title = ?, department = ?, venture = ?, email = ?, phone = ?, address = ?,
            blood_group = ?, emergency_number = ?, status = ?
        WHERE id = ?`,
       [
         cleanName,
         cleanTitle,
         cleanDepartment || null,
-        email !== undefined
-          ? String(email).trim()
-          : existingRows[0].email || "",
+        cleanVenture || null,
+        nextEmail,
         cleanPhone,
         address !== undefined
           ? String(address).trim()
@@ -673,6 +989,11 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
     );
     res.json(mapCardRow(rows[0]));
   } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({
+        message: getSqlDuplicateMessage(err),
+      });
+    }
     console.error("Update card error:", err);
     res.status(500).json({ message: err?.message || "Failed to update card." });
   }
@@ -732,12 +1053,15 @@ app.delete("/api/cards/:id", requireAdmin, async (req, res) => {
    ========================================================= */
 app.post("/api/public/cards", async (req, res) => {
   try {
+    await ensureVenturesSchema();
     const {
       fullName,
       full_name,
       title,
       department,
       dep,
+      venture,
+      venture_name,
       email,
       phone,
       address,
@@ -750,8 +1074,9 @@ app.post("/api/public/cards", async (req, res) => {
     const cleanName = String(fullName || full_name || "").trim();
     const cleanTitle = String(title || "").trim();
     const cleanDepartment = String(department ?? dep ?? "").trim();
-    const cleanPhone = String(phone || "").replace(/\D/g, "");
-    const cleanEmail = email ? String(email).trim() : "";
+    const cleanVenture = String(venture ?? venture_name ?? "").trim();
+    const cleanPhone = normalizePhone10(phone);
+    const cleanEmail = normalizeEmail(email);
     const cleanAddress = address ? String(address).trim() : "";
     const cleanBlood = String(bloodGroup || blood_group || "").trim();
     const cleanEmergency = String(
@@ -765,17 +1090,28 @@ app.post("/api/public/cards", async (req, res) => {
       });
     }
 
+    const duplicate = await findDuplicateCard({
+      phone: cleanPhone,
+      email: cleanEmail,
+    });
+    if (duplicate) {
+      return res.status(409).json({
+        message: formatDuplicateMessage(duplicate),
+      });
+    }
+
     const cardId = String(Date.now());
 
     await pool.query(
       `INSERT INTO business_cards
-         (id, full_name, title, department, email, phone, address, blood_group, emergency_number, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+         (id, full_name, title, department, venture, email, phone, address, blood_group, emergency_number, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         cardId,
         cleanName,
         cleanTitle,
         cleanDepartment || null,
+        cleanVenture || null,
         cleanEmail,
         cleanPhone,
         cleanAddress,
@@ -790,12 +1126,18 @@ app.post("/api/public/cards", async (req, res) => {
     );
     res.status(201).json(mapCardRow(rows[0]));
   } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({
+        message: getSqlDuplicateMessage(err),
+      });
+    }
     console.error("Public card submit error:", err);
     res.status(500).json({ message: err?.message || "Failed to submit card." });
   }
 });
+
 /* =========================================================
-   9. PUBLIC CARD LOOKUP BY ID OR NAME SLUG (Approved only)
+9. PUBLIC CARD LOOKUP BY ID OR NAME SLUG (Approved only)
    ========================================================= */
 app.get("/api/public/cards/:slugOrId", async (req, res) => {
   try {
@@ -840,6 +1182,7 @@ app.get("/api/public/cards/:slugOrId", async (req, res) => {
 });
 
 initializeDatabase()
+  .then(() => ensureVenturesSchema())
   .then(() => {
     app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);

@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, RotateCcw } from "lucide-react";
 import aaryansLogo from "../assets/image.png";
-import { submitPublicCard } from "../lib/api";
+import { fetchDepartments, fetchVentures, submitPublicCard } from "../lib/api";
 import { COMPANY_NAME } from "../config";
 
+const NAME_PREFIXES = ["Mr.", "Mrs.", "Ms.", "Dr.", "Prof."];
+const NAME_ONLY_REGEX = /^[A-Za-z\u00C0-\u024F]+(?: [A-Za-z\u00C0-\u024F]+)*$/;
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
-const DEPARTMENTS = [
+const FALLBACK_DEPARTMENTS = [
   "Administration",
   "Human Resources (HR)",
   "Finance & Accounts",
@@ -21,9 +23,11 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_10_DIGIT_REGEX = /^[6-9]\d{9}$/;
 
 const INITIAL_FORM = {
+  prefix: "Mr.",
   fullName: "",
   title: "",
   department: "",
+  venture: "",
   email: "",
   phone: "",
   address: "",
@@ -31,10 +35,28 @@ const INITIAL_FORM = {
   emergencyNumber: "",
 };
 
+const sanitizeNameInput = (value) => {
+  return String(value || "")
+    .replace(/[^A-Za-z\u00C0-\u024F ]+/g, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^\s+/, "");
+};
+
 const normalizeDigits = (value, maxLength = 10) => {
   return String(value || "")
     .replace(/\D/g, "")
     .slice(0, maxLength);
+};
+
+const combineNameWithPrefix = (prefix, rawName) => {
+  const cleanName = sanitizeNameInput(rawName).trim();
+  const cleanPrefix = String(prefix || "").trim();
+  if (!cleanName) return "";
+  if (!cleanPrefix) return cleanName;
+
+  const escaped = cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const alreadyPrefixed = new RegExp(`^${escaped}\\s+`, "i").test(cleanName);
+  return alreadyPrefixed ? cleanName : `${cleanPrefix} ${cleanName}`;
 };
 
 const validatePhoneNumber = (digits, label = "phone number") => {
@@ -59,14 +81,67 @@ const validatePhoneNumber = (digits, label = "phone number") => {
 
 export default function PublicFormPage() {
   const [form, setForm] = useState(INITIAL_FORM);
+  const [departments, setDepartments] = useState(FALLBACK_DEPARTMENTS);
+  const [ventures, setVentures] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [submittedCard, setSubmittedCard] = useState(null);
 
+  useEffect(() => {
+    let active = true;
+    fetchDepartments()
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        const normalized = list
+          .map((dept) =>
+            typeof dept === "string"
+              ? dept.trim()
+              : String(dept?.name || "").trim(),
+          )
+          .filter(Boolean);
+        if (normalized.length > 0) {
+          setDepartments(normalized);
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to load departments:", err);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchVentures()
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        const normalized = list
+          .map((v) =>
+            typeof v === "string" ? v.trim() : String(v?.name || "").trim(),
+          )
+          .filter(Boolean);
+        setVentures(normalized);
+      })
+      .catch((err) => {
+        console.error("Failed to load ventures:", err);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleChange = (e) => {
     const { name, value } = e.target;
 
-    if (name === "phone" || name === "emergencyNumber") {
+    if (name === "fullName") {
+      setForm((prev) => ({
+        ...prev,
+        fullName: sanitizeNameInput(value),
+      }));
+    } else if (name === "phone" || name === "emergencyNumber") {
       setForm((prev) => ({
         ...prev,
         [name]: normalizeDigits(value, 10),
@@ -78,8 +153,29 @@ export default function PublicFormPage() {
     if (error) setError("");
   };
 
+  const handleNameKeyDown = (e) => {
+    if (
+      /^[0-9]$/.test(e.key) ||
+      (e.code && e.code.startsWith("Numpad") && /[0-9]$/.test(e.code))
+    ) {
+      e.preventDefault();
+    }
+  };
+
+  const handleNamePaste = (e) => {
+    e.preventDefault();
+    const pasted = e.clipboardData?.getData("text") || "";
+    const cleanedPaste = sanitizeNameInput(pasted);
+    setForm((prev) => ({
+      ...prev,
+      fullName: sanitizeNameInput(`${prev.fullName} ${cleanedPaste}`).trim(),
+    }));
+    if (error) setError("");
+  };
+
   const validateForm = () => {
-    const cleanName = form.fullName.trim();
+    const rawName = sanitizeNameInput(form.fullName).trim();
+    const cleanName = combineNameWithPrefix(form.prefix, rawName);
     const cleanTitle = form.title.trim();
     const cleanDepartment = form.department.trim();
     const cleanEmail = form.email.trim();
@@ -87,6 +183,10 @@ export default function PublicFormPage() {
     const cleanBloodGroup = form.bloodGroup.trim();
     const cleanEmergency = normalizeDigits(form.emergencyNumber, 10);
     const cleanAddress = form.address.trim();
+
+    if (!rawName || rawName.length < 2 || !NAME_ONLY_REGEX.test(rawName)) {
+      return "Please enter a valid name using letters only (no numbers or special characters).";
+    }
 
     if (!cleanName || cleanName.length < 2) {
       return "Please enter your full name (at least 2 characters).";
@@ -96,7 +196,7 @@ export default function PublicFormPage() {
       return "Please enter your designation or role (at least 2 characters).";
     }
 
-    if (!cleanDepartment || !DEPARTMENTS.includes(cleanDepartment)) {
+    if (!cleanDepartment || !departments.includes(cleanDepartment)) {
       return "Please select a valid department.";
     }
 
@@ -142,9 +242,10 @@ export default function PublicFormPage() {
       return;
     }
 
-    const cleanName = form.fullName.trim();
+    const cleanName = combineNameWithPrefix(form.prefix, form.fullName);
     const cleanTitle = form.title.trim();
     const cleanDepartment = form.department.trim();
+    const cleanVenture = form.venture.trim();
     const cleanEmail = form.email.trim();
     const cleanPhone = normalizeDigits(form.phone, 10);
     const cleanEmergency = normalizeDigits(form.emergencyNumber, 10);
@@ -156,6 +257,9 @@ export default function PublicFormPage() {
         fullName: cleanName,
         title: cleanTitle,
         department: cleanDepartment,
+        dep: cleanDepartment,
+        venture: cleanVenture,
+        ventureName: cleanVenture,
         email: cleanEmail,
         phone: cleanPhone,
         address: cleanAddress,
@@ -168,6 +272,9 @@ export default function PublicFormPage() {
           fullName: cleanName,
           title: cleanTitle,
           department: cleanDepartment,
+          dep: cleanDepartment,
+          venture: cleanVenture,
+          ventureName: cleanVenture,
           email: cleanEmail,
           phone: cleanPhone,
           address: cleanAddress,
@@ -191,6 +298,11 @@ export default function PublicFormPage() {
 
   const submittedDepartment =
     submittedCard?.department || submittedCard?.dep || "";
+  const submittedVenture =
+    submittedCard?.venture ||
+    submittedCard?.ventureName ||
+    submittedCard?.venture_name ||
+    "";
 
   return (
     <div className="min-h-screen bg-[#f7f0e5] px-4 py-8">
@@ -236,6 +348,11 @@ export default function PublicFormPage() {
                 {submittedDepartment && (
                   <div>
                     <strong>Department:</strong> {submittedDepartment}
+                  </div>
+                )}
+                {submittedVenture && (
+                  <div>
+                    <strong>Venture:</strong> {submittedVenture}
                   </div>
                 )}
                 {submittedCard.email && (
@@ -290,14 +407,33 @@ export default function PublicFormPage() {
                 <label className="mb-1 block text-xs font-bold text-[#321b1e]">
                   Full Name *
                 </label>
-                <input
-                  type="text"
-                  name="fullName"
-                  value={form.fullName}
-                  onChange={handleChange}
-                  placeholder="Enter full name"
-                  className="w-full rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
-                />
+                <div className="flex gap-2">
+                  <select
+                    name="prefix"
+                    value={form.prefix}
+                    onChange={handleChange}
+                    aria-label="Name title"
+                    className="w-24 shrink-0 rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-2.5 py-2.5 text-xs font-semibold text-[#321b1e] outline-none focus:border-[#681F22]"
+                  >
+                    <option value="">Title</option>
+                    {NAME_PREFIXES.map((prefix) => (
+                      <option key={prefix} value={prefix}>
+                        {prefix}
+                      </option>
+                    ))}
+                  </select>
+
+                  <input
+                    type="text"
+                    name="fullName"
+                    value={form.fullName}
+                    onChange={handleChange}
+                    onKeyDown={handleNameKeyDown}
+                    onPaste={handleNamePaste}
+                    placeholder="Letters only (e.g. Amit Kulkarni)"
+                    className="flex-1 rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -326,13 +462,32 @@ export default function PublicFormPage() {
                     className="w-full rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
                   >
                     <option value="">Select Department</option>
-                    {DEPARTMENTS.map((dept) => (
+                    {departments.map((dept) => (
                       <option key={dept} value={dept}>
                         {dept}
                       </option>
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#321b1e]">
+                  Venture
+                </label>
+                <select
+                  name="venture"
+                  value={form.venture}
+                  onChange={handleChange}
+                  className="w-full rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
+                >
+                  <option value="">Select Venture</option>
+                  {ventures.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

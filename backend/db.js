@@ -44,10 +44,19 @@ export async function initializeDatabase() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS departments (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(120) NOT NULL UNIQUE,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS business_cards (
       id VARCHAR(64) PRIMARY KEY,
       full_name VARCHAR(150) NOT NULL,
       title VARCHAR(150) NOT NULL,
+      department VARCHAR(120) NULL,
       email VARCHAR(150) NOT NULL,
       phone VARCHAR(20) NOT NULL,
       address TEXT NOT NULL,

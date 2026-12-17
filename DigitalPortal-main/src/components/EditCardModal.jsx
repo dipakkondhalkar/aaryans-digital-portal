@@ -8,6 +8,7 @@ import {
   Phone,
   Briefcase,
   User,
+  Building2,
 } from "lucide-react";
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
@@ -22,12 +23,20 @@ const LABEL_CLASS =
    SENIOR-LEVEL EDIT CARD MODAL
    ========================================================= */
 
-export default function EditCardModal({ card, onSave, onClose }) {
+export default function EditCardModal({
+  card,
+  departments = [],
+  ventures = [],
+  onSave,
+  onClose,
+}) {
   const initialState = useMemo(
     () => ({
       ...card,
       fullName: card?.fullName || card?.full_name || "",
       title: card?.title || "",
+      department: card?.department || card?.dep || "",
+      venture: card?.venture || card?.ventureName || card?.venture_name || "",
       email: card?.email || "",
       phone: card?.phone || "",
       address: card?.address || "",
@@ -69,10 +78,16 @@ export default function EditCardModal({ card, onSave, onClose }) {
     e.preventDefault();
     if (submitting) return;
 
+    const cleanDept = (editingCard.department || "").trim();
+    const cleanVenture = (editingCard.venture || "").trim();
     const normalizedPayload = {
       ...editingCard,
       fullName: (editingCard.fullName || "").trim(),
       title: (editingCard.title || "").trim(),
+      department: cleanDept,
+      dep: cleanDept,
+      venture: cleanVenture,
+      ventureName: cleanVenture,
       email: (editingCard.email || "").trim(),
       phone: (editingCard.phone || "").trim(),
       address: (editingCard.address || "").trim(),
@@ -147,7 +162,7 @@ export default function EditCardModal({ card, onSave, onClose }) {
           {/* Section 1: Identity */}
           <div className="space-y-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#5B1B20]">
-              Identity & Designation
+              Identity &amp; Designation
             </p>
 
             <div>
@@ -170,24 +185,86 @@ export default function EditCardModal({ card, onSave, onClose }) {
               />
             </div>
 
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="edit-title" className={LABEL_CLASS}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Briefcase className="h-3.5 w-3.5 text-[#5B1B20]" />
+                    Designation / Role
+                  </span>
+                  <span className="text-[11px] font-normal text-slate-400">
+                    Required
+                  </span>
+                </label>
+                <input
+                  id="edit-title"
+                  value={editingCard.title || ""}
+                  onChange={(e) => updateField("title", e.target.value)}
+                  placeholder="e.g. Senior Java Developer"
+                  required
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-department" className={LABEL_CLASS}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Building2 className="h-3.5 w-3.5 text-[#5B1B20]" />
+                    Department
+                  </span>
+                  <span className="text-[11px] font-normal text-slate-400">
+                    Dropdown
+                  </span>
+                </label>
+                <select
+                  id="edit-department"
+                  name="department"
+                  value={editingCard.department || ""}
+                  onChange={(e) => updateField("department", e.target.value)}
+                  className={INPUT_CLASS}
+                >
+                  <option value="">Select Department</option>
+                  {departments.map((dept) => {
+                    const label = typeof dept === "string" ? dept : dept.name;
+                    const key = typeof dept === "string" ? dept : dept.id;
+                    return (
+                      <option key={key} value={label}>
+                        {label}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+
             <div>
-              <label htmlFor="edit-title" className={LABEL_CLASS}>
+              <label htmlFor="edit-venture" className={LABEL_CLASS}>
                 <span className="inline-flex items-center gap-1.5">
                   <Briefcase className="h-3.5 w-3.5 text-[#5B1B20]" />
-                  Designation / Role
+                  Venture
                 </span>
                 <span className="text-[11px] font-normal text-slate-400">
-                  Required
+                  Dropdown
                 </span>
               </label>
-              <input
-                id="edit-title"
-                value={editingCard.title || ""}
-                onChange={(e) => updateField("title", e.target.value)}
-                placeholder="e.g. Senior Java Developer"
-                required
+              <select
+                id="edit-venture"
+                name="venture"
+                value={editingCard.venture || ""}
+                onChange={(e) => updateField("venture", e.target.value)}
                 className={INPUT_CLASS}
-              />
+              >
+                <option value="">Select Venture</option>
+                {ventures.map((v, idx) => {
+                  const label = typeof v === "string" ? v : v?.name || "";
+                  const key = typeof v === "string" ? v : (v?.id ?? idx);
+                  return (
+                    <option key={key} value={label}>
+                      {label}
+                    </option>
+                  );
+                })}
+              </select>
             </div>
           </div>
 
@@ -256,7 +333,7 @@ export default function EditCardModal({ card, onSave, onClose }) {
           {/* Section 3: Safety & Emergency */}
           <div className="space-y-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#5B1B20]">
-              Health & Emergency Info
+              Health &amp; Emergency Info
             </p>
 
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
