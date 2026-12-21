@@ -28,6 +28,73 @@ import {
 } from "../lib/api";
 
 const AUTO_SYNC_INTERVAL_MS = 12000;
+const SECRET_CODE_STORAGE_PREFIX = "digital_portal_secret_code_";
+
+function sanitizeDigits(value) {
+  return String(value ?? "").replace(/\D/g, "");
+}
+
+function getSecretCodeStorageKey(cardOrId) {
+  const rawId =
+    typeof cardOrId === "object" && cardOrId !== null
+      ? (cardOrId.id ?? cardOrId._id)
+      : cardOrId;
+  if (rawId === undefined || rawId === null || String(rawId).trim() === "") {
+    return null;
+  }
+  return `${SECRET_CODE_STORAGE_PREFIX}${String(rawId).trim()}`;
+}
+
+function readCachedSecretCode(cardOrId) {
+  const key = getSecretCodeStorageKey(cardOrId);
+  if (!key) return "";
+  try {
+    return sanitizeDigits(window.localStorage.getItem(key) || "");
+  } catch {
+    return "";
+  }
+}
+
+function writeCachedSecretCode(cardOrId, digits) {
+  const key = getSecretCodeStorageKey(cardOrId);
+  const cleanDigits = sanitizeDigits(digits);
+  if (!key || !cleanDigits) return;
+  try {
+    window.localStorage.setItem(key, cleanDigits);
+  } catch {
+    // Ignore storage quota or privacy mode errors
+  }
+}
+
+function extractSecretCode(card, fallbackDigits = "") {
+  const fallback = sanitizeDigits(fallbackDigits);
+  if (fallback) return fallback;
+
+  const cached = readCachedSecretCode(card);
+  if (cached) return cached;
+
+  const raw =
+    card?.secretCode ??
+    card?.secret_code ??
+    card?.secretcode ??
+    card?.code ??
+    "";
+  const trimmed = String(raw ?? "").trim();
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) {
+    return "";
+  }
+  return sanitizeDigits(raw);
+}
+
+function withDisplaySecretCode(card, fallbackDigits = "") {
+  if (!card || typeof card !== "object") return card;
+  const resolvedCode = extractSecretCode(card, fallbackDigits);
+  return {
+    ...card,
+    secretCode: resolvedCode,
+    secret_code: resolvedCode,
+  };
+}
 
 export default function Dashboard({
   cards,
@@ -111,7 +178,7 @@ export default function Dashboard({
     try {
       const latestCards = await fetchAllCards();
       if (Array.isArray(latestCards)) {
-        setCards(latestCards);
+        setCards(latestCards.map((item) => withDisplaySecretCode(item)));
       }
     } catch (err) {
       console.error("Background card sync failed:", err);
@@ -153,9 +220,21 @@ export default function Dashboard({
   const createCard = async (newCard) => {
     setIsMutating(true);
     try {
+      const enteredSecretCode = sanitizeDigits(
+        newCard?.secretCode ?? newCard?.secret_code ?? "",
+      );
       const saved = await createCardApi(newCard);
-      setCards((previous) => [saved || newCard, ...previous]);
+      const baseCard = saved && typeof saved === "object" ? saved : newCard;
+      const targetId = baseCard?.id ?? newCard?.id;
+
+      if (enteredSecretCode && targetId) {
+        writeCachedSecretCode(targetId, enteredSecretCode);
+      }
+
+      const displayCard = withDisplaySecretCode(baseCard, enteredSecretCode);
+      setCards((previous) => [displayCard, ...previous]);
       showSuccess("Form filled successfully!");
+      return displayCard;
     } catch (err) {
       showSuccess(err.message);
       throw err;
@@ -173,12 +252,40 @@ export default function Dashboard({
 
     setIsMutating(true);
     try {
-      const saved = await updateCardApi(updatedCard.id, updatedCard);
+      const targetId = updatedCard.id ?? editingCard?.id;
+      const enteredSecretCode = sanitizeDigits(
+        updatedCard?.secretCode ?? updatedCard?.secret_code ?? "",
+      );
+      const response = await updateCardApi(targetId, updatedCard);
+      const rawSaved = response?.card ?? response ?? {};
+      const resolvedId = rawSaved.id ?? targetId;
+      const resolvedSecretCode = extractSecretCode(rawSaved, enteredSecretCode);
+
+      if (enteredSecretCode && resolvedId) {
+        writeCachedSecretCode(resolvedId, enteredSecretCode);
+      }
+
+      const mergedSaved = {
+        ...updatedCard,
+        ...rawSaved,
+        id: resolvedId,
+        secretCode: resolvedSecretCode,
+        secret_code: resolvedSecretCode,
+      };
+
       setCards((previous) =>
-        previous.map((card) => (card.id === saved.id ? saved : card)),
+        previous.map((card) =>
+          String(card.id) === String(mergedSaved.id)
+            ? withDisplaySecretCode(
+                { ...card, ...mergedSaved },
+                resolvedSecretCode,
+              )
+            : card,
+        ),
       );
       setEditingCard(null);
       showSuccess("Card details updated successfully!");
+      return mergedSaved;
     } catch (err) {
       showSuccess(err.message);
       throw err;
@@ -194,10 +301,10 @@ export default function Dashboard({
       setCards((previous) =>
         previous.map((card) =>
           card.id === cardId
-            ? {
+            ? withDisplaySecretCode({
                 ...(updated && typeof updated === "object" ? updated : card),
                 status: nextStatus,
-              }
+              })
             : card,
         ),
       );

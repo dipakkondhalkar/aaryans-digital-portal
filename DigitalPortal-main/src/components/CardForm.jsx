@@ -1,15 +1,26 @@
-import { useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, FileText, Loader2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  FileText,
+  KeyRound,
+  Loader2,
+  Search,
+  X,
+} from "lucide-react";
 import { PHONE_REGEX } from "../config";
 import { buildCard } from "../utils/card";
 import { fetchDepartments, fetchVentures } from "../lib/api";
 
 /* =========================================================
-   CREATE CARD FORM (SCROLL TO TOP + INLINE DUPLICATE MESSAGE)
+   CREATE CARD FORM (ADMIN ONLY SECRET CODE + VALIDATION)
    ========================================================= */
 
 const NAME_PREFIXES = ["Mr.", "Mrs.", "Ms.", "Dr.", "Prof."];
 const NAME_ONLY_REGEX = /^[A-Za-z\u00C0-\u024F]+(?: [A-Za-z\u00C0-\u024F]+)*$/;
+const MAX_SECRET_CODE_DIGITS = 18;
+const SECRET_CODE_REGEX = /^\d{1,18}$/;
 
 const EMPTY_FORM = {
   prefix: "Mr.",
@@ -17,6 +28,7 @@ const EMPTY_FORM = {
   title: "",
   department: "",
   venture: "",
+  secretCode: "",
   email: "",
   phone: "",
   bloodGroup: "",
@@ -31,6 +43,10 @@ const INPUT_CLASS =
 
 const LABEL_CLASS =
   "mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-600";
+
+function sanitizeDigits(value) {
+  return String(value ?? "").replace(/\D/g, "");
+}
 
 function sanitizeNameInput(value) {
   return String(value || "")
@@ -58,6 +74,8 @@ function formatTopDuplicateMessage(err) {
     lower.includes("already exist") ||
     lower.includes("duplicate") ||
     lower.includes("409") ||
+    lower.includes("secret code") ||
+    lower.includes("secret_code") ||
     (lower.includes("email") && lower.includes("exist")) ||
     ((lower.includes("phone") ||
       lower.includes("number") ||
@@ -65,6 +83,10 @@ function formatTopDuplicateMessage(err) {
       lower.includes("exist"));
 
   if (!isDup) return "";
+
+  if (lower.includes("secret code") || lower.includes("secret_code")) {
+    return "Secret code already exist";
+  }
 
   const hasEmail = lower.includes("email");
   const hasNumber =
@@ -84,6 +106,162 @@ function formatTopDuplicateMessage(err) {
     return "Mobile number already exist";
   }
   return raw || "Already exist";
+}
+
+function SearchableSelectField({
+  name,
+  value = "",
+  options = [],
+  placeholder = "Type or select...",
+  emptyText = "No matching option found",
+  disabled = false,
+  onChange,
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState(value || "");
+  const containerRef = useRef(null);
+
+  const normalizedOptions = useMemo(() => {
+    return (Array.isArray(options) ? options : [])
+      .map((item, idx) => {
+        if (typeof item === "string") {
+          const clean = item.trim();
+          return clean ? { key: `${clean}-${idx}`, label: clean } : null;
+        }
+        const clean = String(item?.name ?? item?.label ?? "").trim();
+        return clean
+          ? { key: item?.id ?? `${clean}-${idx}`, label: clean }
+          : null;
+      })
+      .filter(Boolean);
+  }, [options]);
+
+  useEffect(() => {
+    setQuery(value || "");
+  }, [value]);
+
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  const filteredOptions = useMemo(() => {
+    const q = String(query || "")
+      .trim()
+      .toLowerCase();
+    if (!q) return normalizedOptions;
+    return normalizedOptions.filter((opt) =>
+      opt.label.toLowerCase().includes(q),
+    );
+  }, [normalizedOptions, query]);
+
+  const handleSelectOption = (label) => {
+    setQuery(label);
+    onChange?.({ target: { name, value: label } });
+    setOpen(false);
+  };
+
+  return (
+    <div ref={containerRef} className="relative w-full">
+      <div
+        className={`flex items-stretch overflow-hidden rounded-xl border border-slate-200 bg-white transition focus-within:border-[#5B1B20] focus-within:ring-4 focus-within:ring-[#5B1B20]/10 ${
+          disabled ? "cursor-not-allowed opacity-60" : ""
+        }`}
+      >
+        <span className="flex items-center pl-3 text-[#5B1B20]/75">
+          <Search className="h-3.5 w-3.5" />
+        </span>
+
+        <input
+          type="text"
+          name={name}
+          value={query}
+          disabled={disabled}
+          autoComplete="off"
+          placeholder={placeholder}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            const nextValue = e.target.value;
+            setQuery(nextValue);
+            onChange?.({ target: { name, value: nextValue } });
+            setOpen(true);
+          }}
+          className="w-full bg-transparent px-2.5 py-2.5 text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none disabled:cursor-not-allowed"
+        />
+
+        {query && !disabled && (
+          <button
+            type="button"
+            aria-label={`Clear ${name}`}
+            onClick={() => {
+              setQuery("");
+              onChange?.({ target: { name, value: "" } });
+              setOpen(true);
+            }}
+            className="flex items-center justify-center px-2 text-slate-400 transition hover:text-slate-700"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={`Toggle ${name} options`}
+          onClick={() => setOpen((prev) => !prev)}
+          className="flex items-center justify-center border-l border-slate-200 bg-slate-50 px-2.5 text-[#5B1B20] transition hover:bg-slate-100 disabled:cursor-not-allowed"
+        >
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform duration-150 ${
+              open ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+      </div>
+
+      {open && !disabled && (
+        <div className="absolute left-0 right-0 z-30 mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+          {filteredOptions.length > 0 ? (
+            filteredOptions.map((opt) => {
+              const isSelected =
+                String(value || "").toLowerCase() === opt.label.toLowerCase();
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => handleSelectOption(opt.label)}
+                  className={`flex w-full items-center justify-between px-3.5 py-2 text-left text-xs transition ${
+                    isSelected
+                      ? "bg-[#5B1B20]/10 font-bold text-[#5B1B20]"
+                      : "text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {isSelected && (
+                    <span className="text-[11px] font-bold text-[#5B1B20]">
+                      Selected
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          ) : (
+            <div className="px-3.5 py-2 text-xs text-slate-500">
+              {emptyText}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function CardForm({
@@ -171,10 +349,60 @@ export default function CardForm({
   };
 
   const handleDigitChange = (fieldName) => (e) => {
-    const value = e.target.value.replace(/\D/g, "").slice(0, 10);
+    const value = sanitizeDigits(e.target.value).slice(0, 10);
     setFormData((prev) => ({
       ...prev,
       [fieldName]: value,
+    }));
+    if (error) setError("");
+  };
+
+  const handleSecretCodeChange = (e) => {
+    const digitsOnly = sanitizeDigits(e.target.value).slice(
+      0,
+      MAX_SECRET_CODE_DIGITS,
+    );
+    setFormData((prev) => ({
+      ...prev,
+      secretCode: digitsOnly,
+    }));
+    if (error) setError("");
+  };
+
+  const handleSecretCodeKeyDown = (e) => {
+    if (
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      [
+        "Backspace",
+        "Delete",
+        "Tab",
+        "Enter",
+        "Escape",
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+        "Home",
+        "End",
+      ].includes(e.key)
+    ) {
+      return;
+    }
+
+    if (!/^\d$/.test(e.key)) {
+      e.preventDefault();
+    }
+  };
+
+  const handleSecretCodePaste = (e) => {
+    e.preventDefault();
+    const pasted = e.clipboardData?.getData("text") || "";
+    const digitsOnly = sanitizeDigits(pasted).slice(0, MAX_SECRET_CODE_DIGITS);
+    setFormData((prev) => ({
+      ...prev,
+      secretCode: digitsOnly,
     }));
     if (error) setError("");
   };
@@ -214,6 +442,20 @@ export default function CardForm({
       return;
     }
 
+    const rawSecretCode = String(formData.secretCode ?? "").trim();
+    const cleanSecretCode = sanitizeDigits(rawSecretCode);
+    if (
+      rawSecretCode &&
+      (rawSecretCode !== cleanSecretCode ||
+        !SECRET_CODE_REGEX.test(cleanSecretCode))
+    ) {
+      setError(
+        "Access Card Code must contain digits only (up to 18 digits, no special characters).",
+      );
+      scrollToTopOfForm();
+      return;
+    }
+
     try {
       setSubmitting(true);
       const formattedFullName = combineNameWithPrefix(
@@ -231,12 +473,15 @@ export default function CardForm({
           dep: cleanDept,
           venture: cleanVenture,
           ventureName: cleanVenture,
+          secretCode: cleanSecretCode,
         }),
         fullName: formattedFullName,
         department: cleanDept,
         dep: cleanDept,
         venture: cleanVenture,
         ventureName: cleanVenture,
+        secretCode: cleanSecretCode,
+        secret_code: cleanSecretCode || null,
       };
 
       if (typeof onCreate === "function") {
@@ -392,62 +637,68 @@ export default function CardForm({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className={LABEL_CLASS}>Department</label>
-                <select
+                <SearchableSelectField
                   name="department"
                   value={formData.department}
-                  onChange={handleChange}
-                  required
+                  options={departmentList}
+                  placeholder="Type or select department..."
+                  emptyText="No matching department"
                   disabled={submitting}
-                  className={`${INPUT_CLASS} bg-white font-semibold`}
-                >
-                  <option value="">Select department</option>
-                  {departmentList.map((dept) => {
-                    const label = typeof dept === "string" ? dept : dept.name;
-                    const key = typeof dept === "string" ? dept : dept.id;
-                    return (
-                      <option key={key} value={label}>
-                        {label}
-                      </option>
-                    );
-                  })}
-                </select>
+                  onChange={handleChange}
+                />
               </div>
 
               <div>
                 <label className={LABEL_CLASS}>Venture</label>
-                <select
+                <SearchableSelectField
                   name="venture"
                   value={formData.venture}
-                  onChange={handleChange}
+                  options={ventureList}
+                  placeholder="Type or select venture..."
+                  emptyText="No matching venture"
                   disabled={submitting}
-                  className={`${INPUT_CLASS} bg-white font-semibold`}
-                >
-                  <option value="">Select venture</option>
-                  {ventureList.map((v) => {
-                    const label = typeof v === "string" ? v : v.name;
-                    const key = typeof v === "string" ? v : v.id;
-                    return (
-                      <option key={key} value={label}>
-                        {label}
-                      </option>
-                    );
-                  })}
-                </select>
+                  onChange={handleChange}
+                />
               </div>
             </div>
 
-            <div>
-              <label className={LABEL_CLASS}>Email Address</label>
-              <input
-                type="email"
-                name="email"
-                value={formData.email}
-                onChange={handleChange}
-                placeholder="abc@aaryansgroup.org"
-                required
-                disabled={submitting}
-                className={INPUT_CLASS}
-              />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className={LABEL_CLASS}>Email Address</label>
+                <input
+                  type="email"
+                  name="email"
+                  value={formData.email}
+                  onChange={handleChange}
+                  placeholder="abc@aaryansgroup.org"
+                  required
+                  disabled={submitting}
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label className={LABEL_CLASS}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5 text-[#5B1B20]" />
+                    Access Card Code (Admin Only)
+                  </span>
+                </label>
+                <input
+                  type="text"
+                  name="secretCode"
+                  inputMode="numeric"
+                  pattern="[0-9]{1,18}"
+                  maxLength={MAX_SECRET_CODE_DIGITS}
+                  value={formData.secretCode}
+                  onChange={handleSecretCodeChange}
+                  onKeyDown={handleSecretCodeKeyDown}
+                  onPaste={handleSecretCodePaste}
+                  placeholder="Up to 18 digits only"
+                  disabled={submitting}
+                  className={INPUT_CLASS}
+                />
+              </div>
             </div>
           </div>
 

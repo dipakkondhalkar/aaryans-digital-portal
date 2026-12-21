@@ -6,7 +6,6 @@ import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
 import nodemailer from "nodemailer";
 import * as OTPAuth from "otpauth";
-
 import { pool, initializeDatabase } from "./db.js";
 import { requireAdmin } from "./middleware/auth.js";
 
@@ -25,6 +24,7 @@ const allowedOrigins = (
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+// Place CORS and JSON body parser right here — after allowedOrigins and before your routes
 app.use(
   cors({
     origin(origin, callback) {
@@ -38,6 +38,8 @@ app.use(
   }),
 );
 app.use(express.json());
+
+// ... helper functions and API routes come after this ...
 
 const mailTransporter =
   process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
@@ -141,18 +143,34 @@ async function ensureVenturesSchema() {
   }
 }
 
+function normalizeSecretCode(rawValue) {
+  if (rawValue === undefined || rawValue === null) return "";
+  return String(rawValue).replace(/\D/g, "").trim();
+}
+
+function hashSecretCode(rawValue) {
+  const cleanDigits = normalizeSecretCode(rawValue);
+  if (!cleanDigits) return null;
+  return crypto
+    .createHmac("sha256", jwtSecret)
+    .update(`secret_code:${cleanDigits}`)
+    .digest("hex");
+}
+
 function mapCardRow(row) {
   if (!row) return null;
   const dept = row.department || row.dep || "";
-  const ventureName = row.venture || row.venture_name || "";
+  const storedSecretHash = String(row.secret_code || "").trim();
   return {
     id: row.id,
     fullName: row.full_name,
     title: row.title,
     department: dept,
     dep: dept,
-    venture: ventureName,
-    ventureName,
+    venture: row.venture || "",
+    secretCode: "",
+    secret_code: "",
+    hasSecretCode: Boolean(storedSecretHash),
     email: row.email || "",
     phone: row.phone || "",
     address: row.address || "",
@@ -175,16 +193,22 @@ function normalizeEmail(value) {
   return cleaned || null;
 }
 
-async function findDuplicateCard({ phone, email, excludeId = null }) {
+async function findDuplicateCard({
+  phone,
+  email,
+  secretCode = "",
+  excludeId = null,
+}) {
   const cleanPhone = normalizePhone10(phone);
   const cleanEmail = normalizeEmail(email);
+  const cleanSecretHash = hashSecretCode(secretCode);
 
-  if (!cleanPhone && !cleanEmail) {
+  if (!cleanPhone && !cleanEmail && !cleanSecretHash) {
     return null;
   }
 
   const [rows] = await pool.query(
-    "SELECT id, full_name, phone, email, status FROM business_cards",
+    "SELECT id, full_name, phone, email, secret_code, status FROM business_cards",
   );
 
   for (const row of rows) {
@@ -194,6 +218,7 @@ async function findDuplicateCard({ phone, email, excludeId = null }) {
 
     const rowPhone = normalizePhone10(row.phone);
     const rowEmail = normalizeEmail(row.email);
+    const rowSecretHash = String(row.secret_code || "").trim() || null;
 
     const phoneMatch = Boolean(
       cleanPhone && rowPhone && cleanPhone === rowPhone,
@@ -201,7 +226,13 @@ async function findDuplicateCard({ phone, email, excludeId = null }) {
     const emailMatch = Boolean(
       cleanEmail && rowEmail && cleanEmail === rowEmail,
     );
+    const secretMatch = Boolean(
+      cleanSecretHash && rowSecretHash && cleanSecretHash === rowSecretHash,
+    );
 
+    if (secretMatch) {
+      return { field: "secret_code", card: row };
+    }
     if (phoneMatch && emailMatch) {
       return { field: "both", card: row };
     }
@@ -220,6 +251,9 @@ function formatDuplicateMessage(dup) {
   if (!dup) {
     return "Already exist: this email or mobile number is already registered.";
   }
+  if (dup.field === "secret_code") {
+    return "Already exist: this secret code is already assigned to another card.";
+  }
   if (dup.field === "both") {
     return "Already exist: this email and mobile number are already registered.";
   }
@@ -232,13 +266,16 @@ function formatDuplicateMessage(dup) {
 function getSqlDuplicateMessage(err) {
   const details =
     `${err?.sqlMessage || ""} ${err?.message || ""}`.toLowerCase();
+  if (details.includes("secret_code") || details.includes("secret code")) {
+    return "Already exist: this secret code is already assigned to another card.";
+  }
   if (details.includes("email")) {
     return "Already exist: this email is already registered.";
   }
   if (details.includes("phone")) {
     return "Already exist: this mobile number is already registered.";
   }
-  return "Already exist: this email or mobile number is already registered.";
+  return "Already exist: this email, mobile number, or secret code is already registered.";
 }
 
 /* =========================================================
@@ -802,6 +839,8 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
       dep,
       venture,
       venture_name,
+      secretCode,
+      secret_code,
       email,
       phone,
       address,
@@ -816,6 +855,8 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
     const cleanTitle = String(title || "").trim();
     const cleanDepartment = String(department ?? dep ?? "").trim();
     const cleanVenture = String(venture ?? venture_name ?? "").trim();
+    const rawSecretCode = normalizeSecretCode(secretCode ?? secret_code);
+    const secretCodeHash = hashSecretCode(rawSecretCode);
     const cleanPhone = normalizePhone10(phone);
     const cleanEmail = normalizeEmail(email);
     const cleanBlood = String(bloodGroup || blood_group || "").trim();
@@ -833,6 +874,7 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
     const duplicate = await findDuplicateCard({
       phone: cleanPhone,
       email: cleanEmail,
+      secretCode: rawSecretCode,
     });
     if (duplicate) {
       return res.status(409).json({
@@ -847,14 +889,15 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
 
     await pool.query(
       `INSERT INTO business_cards
-         (id, full_name, title, department, venture, email, phone, address, blood_group, emergency_number, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         cardId,
         cleanName,
         cleanTitle,
         cleanDepartment || null,
         cleanVenture || null,
+        secretCodeHash,
         cleanEmail,
         cleanPhone,
         address ? String(address).trim() : "",
@@ -894,6 +937,8 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
       dep,
       venture,
       venture_name,
+      secretCode,
+      secret_code,
       email,
       phone,
       address,
@@ -920,10 +965,28 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
       fullName || full_name || existingRows[0].full_name || "",
     ).trim();
     const cleanTitle = String(title || existingRows[0].title || "").trim();
+    const cleanDepartment = String(
+      department ?? dep ?? existingRows[0].department ?? "",
+    ).trim();
+    const cleanVenture = String(
+      venture ?? venture_name ?? existingRows[0].venture ?? "",
+    ).trim();
+
+    const hasSecretCodeInput =
+      secretCode !== undefined || secret_code !== undefined;
+    const rawSecretCode = hasSecretCodeInput
+      ? normalizeSecretCode(secretCode ?? secret_code)
+      : "";
+    const nextSecretCodeHash = hasSecretCodeInput
+      ? rawSecretCode
+        ? hashSecretCode(rawSecretCode)
+        : null
+      : existingRows[0].secret_code || null;
+
     const cleanPhone = normalizePhone10(
-      phone !== undefined ? phone : existingRows[0].phone || "",
+      phone !== undefined ? phone : existingRows[0].phone,
     );
-    const nextEmail =
+    const cleanEmail =
       email !== undefined
         ? normalizeEmail(email)
         : normalizeEmail(existingRows[0].email);
@@ -936,12 +999,6 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
         existingRows[0].emergency_number ??
         "",
     ).trim();
-    const cleanDepartment = String(
-      department ?? dep ?? existingRows[0]?.department ?? "",
-    ).trim();
-    const cleanVenture = String(
-      venture ?? venture_name ?? existingRows[0]?.venture ?? "",
-    ).trim();
 
     if (!cleanName || !cleanTitle || cleanPhone.length !== 10) {
       return res.status(400).json({
@@ -952,7 +1009,8 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
 
     const duplicate = await findDuplicateCard({
       phone: cleanPhone,
-      email: nextEmail,
+      email: cleanEmail,
+      secretCode: rawSecretCode,
       excludeId: req.params.id,
     });
     if (duplicate) {
@@ -963,15 +1021,16 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
 
     await pool.query(
       `UPDATE business_cards
-       SET full_name = ?, title = ?, department = ?, venture = ?, email = ?, phone = ?, address = ?,
-           blood_group = ?, emergency_number = ?, status = ?
+       SET full_name = ?, title = ?, department = ?, venture = ?, secret_code = ?,
+           email = ?, phone = ?, address = ?, blood_group = ?, emergency_number = ?, status = ?
        WHERE id = ?`,
       [
         cleanName,
         cleanTitle,
         cleanDepartment || null,
         cleanVenture || null,
-        nextEmail,
+        nextSecretCodeHash,
+        cleanEmail,
         cleanPhone,
         address !== undefined
           ? String(address).trim()
@@ -1049,7 +1108,7 @@ app.delete("/api/cards/:id", requireAdmin, async (req, res) => {
 });
 
 /* =========================================================
-8. PUBLIC FORM SUBMISSION (Always saved as 'pending')
+8. PUBLIC FORM SUBMISSION (Always saved as 'pending', secret_code = NULL)
    ========================================================= */
 app.post("/api/public/cards", async (req, res) => {
   try {
@@ -1077,11 +1136,10 @@ app.post("/api/public/cards", async (req, res) => {
     const cleanVenture = String(venture ?? venture_name ?? "").trim();
     const cleanPhone = normalizePhone10(phone);
     const cleanEmail = normalizeEmail(email);
-    const cleanAddress = address ? String(address).trim() : "";
     const cleanBlood = String(bloodGroup || blood_group || "").trim();
     const cleanEmergency = String(
       emergencyNumber || emergency_number || "",
-    ).replace(/\D/g, "");
+    ).trim();
 
     if (!cleanName || !cleanTitle || cleanPhone.length !== 10) {
       return res.status(400).json({
@@ -1104,8 +1162,8 @@ app.post("/api/public/cards", async (req, res) => {
 
     await pool.query(
       `INSERT INTO business_cards
-         (id, full_name, title, department, venture, email, phone, address, blood_group, emergency_number, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+         (id, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'pending')`,
       [
         cardId,
         cleanName,
@@ -1114,7 +1172,7 @@ app.post("/api/public/cards", async (req, res) => {
         cleanVenture || null,
         cleanEmail,
         cleanPhone,
-        cleanAddress,
+        address ? String(address).trim() : "",
         cleanBlood || null,
         cleanEmergency || null,
       ],
@@ -1182,7 +1240,6 @@ app.get("/api/public/cards/:slugOrId", async (req, res) => {
 });
 
 initializeDatabase()
-  .then(() => ensureVenturesSchema())
   .then(() => {
     app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);

@@ -9,15 +9,75 @@ import {
   Briefcase,
   User,
   Building2,
+  KeyRound,
 } from "lucide-react";
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
+const MAX_SECRET_CODE_DIGITS = 18;
+const SECRET_CODE_REGEX = /^\d{1,18}$/;
 
 const INPUT_CLASS =
   "w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 shadow-2xs transition duration-150 focus:border-[#5B1B20] focus:outline-none focus:ring-3 focus:ring-[#5B1B20]/15";
 
 const LABEL_CLASS =
   "mb-1.5 flex items-center justify-between text-xs font-semibold tracking-wide text-slate-700";
+
+const SECRET_CODE_STORAGE_PREFIX = "digital_portal_secret_code_";
+
+function sanitizeDigits(value, maxLength = null) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  return typeof maxLength === "number" ? digits.slice(0, maxLength) : digits;
+}
+
+function getSecretCodeStorageKey(card) {
+  const cardId = card?.id ?? card?._id;
+  if (cardId === undefined || cardId === null || String(cardId).trim() === "") {
+    return null;
+  }
+  return `${SECRET_CODE_STORAGE_PREFIX}${String(cardId).trim()}`;
+}
+
+function readStoredSecretCode(card) {
+  const key = getSecretCodeStorageKey(card);
+  if (!key) return "";
+  try {
+    return sanitizeDigits(
+      window.localStorage.getItem(key) || "",
+      MAX_SECRET_CODE_DIGITS,
+    );
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredSecretCode(card, cleanDigits) {
+  const key = getSecretCodeStorageKey(card);
+  if (!key) return;
+  try {
+    if (cleanDigits) {
+      window.localStorage.setItem(key, cleanDigits);
+    }
+  } catch {
+    // Ignore storage quota or privacy mode errors
+  }
+}
+
+function extractSecretCode(card) {
+  const storedDigits = readStoredSecretCode(card);
+  if (storedDigits) return storedDigits;
+
+  const raw =
+    card?.secretCode ??
+    card?.secret_code ??
+    card?.secretcode ??
+    card?.code ??
+    "";
+  // Ignore long SHA-256 / HMAC hex digests (64 hex chars) so only plain numbers appear
+  if (/^[0-9a-f]{64}$/i.test(String(raw ?? "").trim())) {
+    return "";
+  }
+  return sanitizeDigits(raw, MAX_SECRET_CODE_DIGITS);
+}
 
 /* =========================================================
    SENIOR-LEVEL EDIT CARD MODAL
@@ -37,20 +97,26 @@ export default function EditCardModal({
       title: card?.title || "",
       department: card?.department || card?.dep || "",
       venture: card?.venture || card?.ventureName || card?.venture_name || "",
+      secretCode: extractSecretCode(card),
       email: card?.email || "",
-      phone: card?.phone || "",
+      phone: sanitizeDigits(card?.phone || "", 10),
       address: card?.address || "",
       bloodGroup: card?.bloodGroup || card?.blood_group || "",
-      emergencyNumber: card?.emergencyNumber || card?.emergency_number || "",
+      emergencyNumber: sanitizeDigits(
+        card?.emergencyNumber || card?.emergency_number || "",
+        10,
+      ),
     }),
     [card],
   );
 
   const [editingCard, setEditingCard] = useState(initialState);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     setEditingCard(initialState);
+    setError("");
   }, [initialState]);
 
   useEffect(() => {
@@ -72,14 +138,66 @@ export default function EditCardModal({
 
   const updateField = (key, value) => {
     setEditingCard((prev) => ({ ...prev, [key]: value }));
+    if (error) setError("");
+  };
+
+  const handleSecretCodeKeyDown = (e) => {
+    if (
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      [
+        "Backspace",
+        "Delete",
+        "Tab",
+        "Enter",
+        "Escape",
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+        "Home",
+        "End",
+      ].includes(e.key)
+    ) {
+      return;
+    }
+
+    if (!/^\d$/.test(e.key)) {
+      e.preventDefault();
+    }
+  };
+
+  const handleSecretCodePaste = (e) => {
+    e.preventDefault();
+    const pasted = e.clipboardData?.getData("text") || "";
+    updateField("secretCode", sanitizeDigits(pasted, MAX_SECRET_CODE_DIGITS));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
 
+    const rawSecretCode = String(editingCard.secretCode ?? "").trim();
+    const cleanSecretCode = sanitizeDigits(
+      rawSecretCode,
+      MAX_SECRET_CODE_DIGITS,
+    );
+
+    if (
+      rawSecretCode &&
+      (rawSecretCode !== cleanSecretCode ||
+        !SECRET_CODE_REGEX.test(cleanSecretCode))
+    ) {
+      setError(
+        "Access Card Code must contain digits only (up to 18 digits, no special characters).",
+      );
+      return;
+    }
+
     const cleanDept = (editingCard.department || "").trim();
     const cleanVenture = (editingCard.venture || "").trim();
+
     const normalizedPayload = {
       ...editingCard,
       fullName: (editingCard.fullName || "").trim(),
@@ -88,16 +206,44 @@ export default function EditCardModal({
       dep: cleanDept,
       venture: cleanVenture,
       ventureName: cleanVenture,
+      secretCode: cleanSecretCode,
+      secret_code: cleanSecretCode || null,
       email: (editingCard.email || "").trim(),
-      phone: (editingCard.phone || "").trim(),
+      phone: sanitizeDigits(editingCard.phone || "", 10),
       address: (editingCard.address || "").trim(),
       bloodGroup: (editingCard.bloodGroup || "").trim(),
-      emergencyNumber: (editingCard.emergencyNumber || "").trim(),
+      emergencyNumber: sanitizeDigits(editingCard.emergencyNumber || "", 10),
     };
 
     try {
       setSubmitting(true);
-      await onSave?.(normalizedPayload);
+      setError("");
+      const savedCard = await onSave?.(normalizedPayload);
+      const targetCard =
+        savedCard && typeof savedCard === "object" ? savedCard : card;
+      const resolvedCode =
+        cleanSecretCode ||
+        readStoredSecretCode(targetCard) ||
+        extractSecretCode(targetCard);
+
+      if (cleanSecretCode) {
+        writeStoredSecretCode(targetCard, cleanSecretCode);
+      }
+
+      if (savedCard && typeof savedCard === "object") {
+        setEditingCard((prev) => ({
+          ...prev,
+          ...savedCard,
+          secretCode: resolvedCode,
+        }));
+      } else if (cleanSecretCode) {
+        setEditingCard((prev) => ({
+          ...prev,
+          secretCode: cleanSecretCode,
+        }));
+      }
+    } catch (err) {
+      setError(err?.message || "Could not save changes.");
     } finally {
       setSubmitting(false);
     }
@@ -159,6 +305,15 @@ export default function EditCardModal({
           onSubmit={handleSubmit}
           className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6"
         >
+          {error && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700"
+            >
+              {error}
+            </div>
+          )}
+
           {/* Section 1: Identity */}
           <div className="space-y-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#5B1B20]">
@@ -237,34 +392,69 @@ export default function EditCardModal({
               </div>
             </div>
 
-            <div>
-              <label htmlFor="edit-venture" className={LABEL_CLASS}>
-                <span className="inline-flex items-center gap-1.5">
-                  <Briefcase className="h-3.5 w-3.5 text-[#5B1B20]" />
-                  Venture
-                </span>
-                <span className="text-[11px] font-normal text-slate-400">
-                  Dropdown
-                </span>
-              </label>
-              <select
-                id="edit-venture"
-                name="venture"
-                value={editingCard.venture || ""}
-                onChange={(e) => updateField("venture", e.target.value)}
-                className={INPUT_CLASS}
-              >
-                <option value="">Select Venture</option>
-                {ventures.map((v, idx) => {
-                  const label = typeof v === "string" ? v : v?.name || "";
-                  const key = typeof v === "string" ? v : (v?.id ?? idx);
-                  return (
-                    <option key={key} value={label}>
-                      {label}
-                    </option>
-                  );
-                })}
-              </select>
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="edit-venture" className={LABEL_CLASS}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Briefcase className="h-3.5 w-3.5 text-[#5B1B20]" />
+                    Venture
+                  </span>
+                  <span className="text-[11px] font-normal text-slate-400">
+                    Dropdown
+                  </span>
+                </label>
+                <select
+                  id="edit-venture"
+                  name="venture"
+                  value={editingCard.venture || ""}
+                  onChange={(e) => updateField("venture", e.target.value)}
+                  className={INPUT_CLASS}
+                >
+                  <option value="">Select Venture</option>
+                  {ventures.map((v, idx) => {
+                    const label = typeof v === "string" ? v : v?.name || "";
+                    const key = typeof v === "string" ? v : (v?.id ?? idx);
+                    return (
+                      <option key={key} value={label}>
+                        {label}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="edit-secret-code" className={LABEL_CLASS}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5 text-[#5B1B20]" />
+                    Access Card Code (Admin Only)
+                  </span>
+                  <span className="text-[11px] font-normal text-slate-400">
+                    {editingCard.secretCode
+                      ? `Saved: ${editingCard.secretCode}`
+                      : "Up to 18 digits"}
+                  </span>
+                </label>
+                <input
+                  id="edit-secret-code"
+                  name="secretCode"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{1,18}"
+                  maxLength={MAX_SECRET_CODE_DIGITS}
+                  value={editingCard.secretCode || ""}
+                  onChange={(e) =>
+                    updateField(
+                      "secretCode",
+                      sanitizeDigits(e.target.value, MAX_SECRET_CODE_DIGITS),
+                    )
+                  }
+                  onKeyDown={handleSecretCodeKeyDown}
+                  onPaste={handleSecretCodePaste}
+                  placeholder="Up to 18 digits only"
+                  className={INPUT_CLASS}
+                />
+              </div>
             </div>
           </div>
 

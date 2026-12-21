@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { CheckCircle2, RotateCcw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, ChevronDown, RotateCcw, Search, X } from "lucide-react";
 import aaryansLogo from "../assets/image.png";
 import { fetchDepartments, fetchVentures, submitPublicCard } from "../lib/api";
 import { COMPANY_NAME } from "../config";
@@ -78,6 +78,141 @@ const validatePhoneNumber = (digits, label = "phone number") => {
 
   return "";
 };
+
+function SearchableFieldWithButton({
+  name,
+  value = "",
+  options = [],
+  placeholder = "Type or select...",
+  emptyText = "No matching option found",
+  onChange,
+  onClearError,
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState(value || "");
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    setQuery(value || "");
+  }, [value]);
+
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  const filteredOptions = useMemo(() => {
+    const q = String(query || "")
+      .trim()
+      .toLowerCase();
+    if (!q) return options;
+    return options.filter((opt) => String(opt).toLowerCase().includes(q));
+  }, [options, query]);
+
+  const handleSelectOption = (option) => {
+    setQuery(option);
+    onChange?.({ target: { name, value: option } });
+    onClearError?.();
+    setOpen(false);
+  };
+
+  return (
+    <div ref={containerRef} className="relative w-full">
+      <div className="flex items-stretch overflow-hidden rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] transition focus-within:border-[#681F22] focus-within:ring-2 focus-within:ring-[#681F22]/15">
+        <span className="flex items-center pl-3 text-[#681F22]/75">
+          <Search className="h-3.5 w-3.5" />
+        </span>
+
+        <input
+          type="text"
+          name={name}
+          value={query}
+          autoComplete="off"
+          placeholder={placeholder}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            const nextValue = e.target.value;
+            setQuery(nextValue);
+            onChange?.({ target: { name, value: nextValue } });
+            onClearError?.();
+            setOpen(true);
+          }}
+          className="w-full bg-transparent px-2.5 py-2.5 text-xs text-[#321b1e] placeholder:text-gray-400 outline-none"
+        />
+
+        {query && (
+          <button
+            type="button"
+            aria-label={`Clear ${name}`}
+            onClick={() => {
+              setQuery("");
+              onChange?.({ target: { name, value: "" } });
+              onClearError?.();
+              setOpen(true);
+            }}
+            className="flex items-center justify-center px-2 text-gray-400 transition hover:text-[#321b1e]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          aria-label={`Toggle ${name} options`}
+          onClick={() => setOpen((prev) => !prev)}
+          className="flex items-center justify-center border-l border-[#e6dac9] bg-[#f7f1e7] px-2.5 text-[#681F22] transition hover:bg-[#efe4d3]"
+        >
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform duration-150 ${
+              open ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+      </div>
+
+      {open && (
+        <div className="absolute left-0 right-0 z-30 mt-1.5 max-h-48 overflow-y-auto rounded-xl border border-[#d9cbb9] bg-white py-1 shadow-lg">
+          {filteredOptions.length > 0 ? (
+            filteredOptions.map((option) => {
+              const isSelected =
+                String(value || "").toLowerCase() ===
+                String(option).toLowerCase();
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => handleSelectOption(option)}
+                  className={`flex w-full items-center justify-between px-3.5 py-2 text-left text-xs transition ${
+                    isSelected
+                      ? "bg-[#681F22]/10 font-bold text-[#681F22]"
+                      : "text-[#321b1e] hover:bg-[#f7f0e5]"
+                  }`}
+                >
+                  <span>{option}</span>
+                  {isSelected && (
+                    <span className="text-[11px] font-bold text-[#681F22]">
+                      Selected
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          ) : (
+            <div className="px-3.5 py-2 text-xs text-gray-500">{emptyText}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function PublicFormPage() {
   const [form, setForm] = useState(INITIAL_FORM);
@@ -455,19 +590,17 @@ export default function PublicFormPage() {
                   <label className="mb-1 block text-xs font-bold text-[#321b1e]">
                     Department *
                   </label>
-                  <select
+                  <SearchableFieldWithButton
                     name="department"
                     value={form.department}
+                    options={departments}
+                    placeholder="Type or select department..."
+                    emptyText="No matching department"
                     onChange={handleChange}
-                    className="w-full rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
-                  >
-                    <option value="">Select Department</option>
-                    {departments.map((dept) => (
-                      <option key={dept} value={dept}>
-                        {dept}
-                      </option>
-                    ))}
-                  </select>
+                    onClearError={() => {
+                      if (error) setError("");
+                    }}
+                  />
                 </div>
               </div>
 
@@ -475,19 +608,17 @@ export default function PublicFormPage() {
                 <label className="mb-1 block text-xs font-bold text-[#321b1e]">
                   Venture
                 </label>
-                <select
+                <SearchableFieldWithButton
                   name="venture"
                   value={form.venture}
+                  options={ventures}
+                  placeholder="Type or select venture..."
+                  emptyText="No matching venture"
                   onChange={handleChange}
-                  className="w-full rounded-xl border border-[#d9cbb9] bg-[#fcfaf7] px-3.5 py-2.5 text-xs text-[#321b1e] outline-none focus:border-[#681F22]"
-                >
-                  <option value="">Select Venture</option>
-                  {ventures.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                  onClearError={() => {
+                    if (error) setError("");
+                  }}
+                />
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
