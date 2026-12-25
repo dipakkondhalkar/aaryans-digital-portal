@@ -8,13 +8,25 @@ import nodemailer from "nodemailer";
 import * as OTPAuth from "otpauth";
 import { pool, initializeDatabase } from "./db.js";
 import { requireAdmin } from "./middleware/auth.js";
-
+import {
+  sendEmployeeCardEmail,
+  sendEmployeeVerificationPendingEmail,
+  buildCardUrl,
+  buildCardSlug,
+  buildOtherInfoUrl,
+  createOtherInfoToken,
+  generateBrandedQrPng,
+} from "./mailer.js";
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const jwtSecret = process.env.JWT_SECRET || "dev-only-change-jwt-secret";
 const emailRecoveryStore = new Map();
+const sentSubmissionEmails = new Set();
+
+function getJwtSecret() {
+  return process.env.JWT_SECRET || "dev-only-change-jwt-secret";
+}
 
 const allowedOrigins = (
   process.env.CLIENT_URL ||
@@ -24,11 +36,9 @@ const allowedOrigins = (
   .map((origin) => origin.trim())
   .filter(Boolean);
 
-// Place CORS and JSON body parser right here — after allowedOrigins and before your routes
 app.use(
   cors({
     origin(origin, callback) {
-      // Allow requests with no Origin header (such as curl, health checks, or server-to-server)
       if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
@@ -37,9 +47,7 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json());
-
-// ... helper functions and API routes come after this ...
+app.use(express.json({ limit: "2mb" }));
 
 const mailTransporter =
   process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
@@ -67,19 +75,46 @@ function buildTotpInstance(username, base32Secret) {
 
 function hashRecoveryCode(adminId, code) {
   return crypto
-    .createHmac("sha256", jwtSecret)
+    .createHmac("sha256", getJwtSecret())
     .update(`${adminId}:${code}`)
     .digest("hex");
 }
 
 function verifyPendingAdminToken(pendingToken) {
-  const decoded = jwt.verify(pendingToken, jwtSecret, {
+  const decoded = jwt.verify(pendingToken, getJwtSecret(), {
     algorithms: ["HS256"],
   });
   if (decoded?.stage !== "totp_pending" || !decoded?.id) {
     throw new Error("Invalid authentication step.");
   }
   return decoded;
+}
+
+function verifyOtherInfoToken(token) {
+  const raw = String(token || "").trim();
+  const dotIdx = raw.indexOf(".");
+  if (dotIdx <= 0) return null;
+
+  const payload = raw.slice(0, dotIdx);
+  const sig = raw.slice(dotIdx + 1);
+  if (!payload || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(`other_info:${payload}`)
+    .digest("base64url");
+
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+
+  try {
+    const decoded = Buffer.from(payload, "base64url").toString("utf8").trim();
+    return decoded || null;
+  } catch {
+    return null;
+  }
 }
 
 async function sendRecoveryOtpEmail(recipient, code) {
@@ -143,6 +178,31 @@ async function ensureVenturesSchema() {
   }
 }
 
+async function ensureOtherInformationSchema() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS employee_other_information (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      card_id VARCHAR(64) NOT NULL,
+      full_name VARCHAR(150) NOT NULL,
+      email VARCHAR(255) NOT NULL,
+      mobile VARCHAR(20) NOT NULL,
+      pan_no VARCHAR(20) NOT NULL,
+      personal_json JSON NOT NULL,
+      contact_json JSON NOT NULL,
+      bank_financial_json JSON NOT NULL,
+      advisors_declaration_json JSON NOT NULL,
+      family_json JSON NOT NULL,
+      extra_details_json JSON NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      CONSTRAINT uq_other_info_card UNIQUE (card_id),
+      CONSTRAINT fk_other_info_business_card
+        FOREIGN KEY (card_id) REFERENCES business_cards(id)
+        ON DELETE CASCADE
+    )
+  `);
+}
+
 function normalizeSecretCode(rawValue) {
   if (rawValue === undefined || rawValue === null) return "";
   return String(rawValue).replace(/\D/g, "").trim();
@@ -152,17 +212,27 @@ function hashSecretCode(rawValue) {
   const cleanDigits = normalizeSecretCode(rawValue);
   if (!cleanDigits) return null;
   return crypto
-    .createHmac("sha256", jwtSecret)
+    .createHmac("sha256", getJwtSecret())
     .update(`secret_code:${cleanDigits}`)
     .digest("hex");
+}
+
+function resolveCardSlug(row) {
+  const saved = String(row?.public_slug || "").trim();
+  if (saved) return saved;
+  const built = String(buildCardSlug(row) || "").trim();
+  return built || String(row?.id || "").trim();
 }
 
 function mapCardRow(row) {
   if (!row) return null;
   const dept = row.department || row.dep || "";
   const storedSecretHash = String(row.secret_code || "").trim();
+  const publicSlug = resolveCardSlug(row);
   return {
     id: row.id,
+    publicSlug,
+    public_slug: publicSlug,
     fullName: row.full_name,
     title: row.title,
     department: dept,
@@ -191,6 +261,61 @@ function normalizeEmail(value) {
     .trim()
     .toLowerCase();
   return cleaned || null;
+}
+
+function slugifyNamePart(fullName = "") {
+  const cleaned = String(fullName)
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned || "card";
+}
+
+function buildPermanentSlugCandidate(fullName, cardId, attempt = 0) {
+  const base = slugifyNamePart(fullName);
+  if (attempt >= 8 && cardId) {
+    return `${base}-${String(cardId)}`;
+  }
+  const suffix = String(crypto.randomInt(100000, 1000000));
+  return `${base}-${suffix}`;
+}
+
+function isPublicSlugDuplicateError(err) {
+  const details =
+    `${err?.sqlMessage || ""} ${err?.message || ""}`.toLowerCase();
+  return (
+    err?.code === "ER_DUP_ENTRY" &&
+    (details.includes("public_slug") ||
+      details.includes("uq_business_cards_public_slug"))
+  );
+}
+
+function normalizeCardSlugMatch(row, target, normalizedNameTarget) {
+  const rowId = String(row.id || "").toLowerCase();
+  const savedSlug = String(row.public_slug || "")
+    .trim()
+    .toLowerCase();
+  const fullSlug = String(buildCardSlug(row) || "").toLowerCase();
+  const nameSlug = String(row.full_name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+
+  if (
+    savedSlug &&
+    (savedSlug === target || savedSlug === normalizedNameTarget)
+  ) {
+    return true;
+  }
+  if (rowId === target || fullSlug === target) {
+    return true;
+  }
+  if (rowId && target.endsWith(`-${rowId}`)) {
+    return true;
+  }
+  return Boolean(nameSlug && nameSlug === target);
 }
 
 async function findDuplicateCard({
@@ -230,18 +355,10 @@ async function findDuplicateCard({
       cleanSecretHash && rowSecretHash && cleanSecretHash === rowSecretHash,
     );
 
-    if (secretMatch) {
-      return { field: "secret_code", card: row };
-    }
-    if (phoneMatch && emailMatch) {
-      return { field: "both", card: row };
-    }
-    if (phoneMatch) {
-      return { field: "phone", card: row };
-    }
-    if (emailMatch) {
-      return { field: "email", card: row };
-    }
+    if (secretMatch) return { field: "secret_code", card: row };
+    if (phoneMatch && emailMatch) return { field: "both", card: row };
+    if (phoneMatch) return { field: "phone", card: row };
+    if (emailMatch) return { field: "email", card: row };
   }
 
   return null;
@@ -276,6 +393,133 @@ function getSqlDuplicateMessage(err) {
     return "Already exist: this mobile number is already registered.";
   }
   return "Already exist: this email, mobile number, or secret code is already registered.";
+}
+
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
+const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const FAKE_WORDS = new Set([
+  "test",
+  "testing",
+  "asdf",
+  "qwerty",
+  "na",
+  "n/a",
+  "none",
+  "null",
+  "fake",
+  "dummy",
+  "abc",
+  "xyz",
+  "demo",
+]);
+
+function hasFakeText(value = "") {
+  const trimmed = String(value).trim().toLowerCase();
+  if (!trimmed) return false;
+  if (FAKE_WORDS.has(trimmed)) return true;
+  if (/^(.)\1{2,}$/.test(trimmed.replace(/\s+/g, ""))) return true;
+  return false;
+}
+
+async function findCardByOtherInfoCode(code) {
+  const raw = String(code || "").trim();
+  if (!raw) return { card: null, usedToken: false };
+
+  const verifiedId = verifyOtherInfoToken(raw);
+  if (verifiedId) {
+    const [rows] = await pool.query(
+      "SELECT * FROM business_cards WHERE id = ? LIMIT 1",
+      [verifiedId],
+    );
+    return { card: rows[0] || null, usedToken: true };
+  }
+
+  // Temporary fallback for legacy raw-ID / slug links; remove after rollout.
+  const [directRows] = await pool.query(
+    "SELECT * FROM business_cards WHERE id = ? OR LOWER(public_slug) = LOWER(?) LIMIT 1",
+    [raw, raw],
+  );
+  if (directRows[0]) return { card: directRows[0], usedToken: false };
+
+  const target = raw.toLowerCase();
+  const normalizedNameTarget = target.replace(/-\d+$/, "");
+  const [rows] = await pool.query("SELECT * FROM business_cards");
+  const matched =
+    rows.find((row) =>
+      normalizeCardSlugMatch(row, target, normalizedNameTarget),
+    ) || null;
+  return { card: matched, usedToken: false };
+}
+
+function validateOtherInfoPayload(body = {}) {
+  const errors = {};
+  const fullName = String(body.fullName || body.personal?.name || "").trim();
+  const email = normalizeEmail(body.email || body.contact?.emailId || "") || "";
+  const mobile = normalizePhone10(
+    body.mobile || body.contact?.mobileNumber || "",
+  );
+  const panNo = String(body.panNo || body.personal?.panNo || "")
+    .trim()
+    .toUpperCase();
+  const address = String(
+    body.contact?.residentialAddress || body.contact?.address || "",
+  ).trim();
+  const accountNumber = String(
+    body.bankAndFinancial?.bankAccount01 || "",
+  ).replace(/\D/g, "");
+  const ifscCode = String(body.bankAndFinancial?.ifscCode || "")
+    .trim()
+    .toUpperCase();
+
+  if (fullName.length < 2 || hasFakeText(fullName)) {
+    errors["personal.name"] = "Valid full name is required.";
+  }
+  if (!EMAIL_REGEX.test(email)) {
+    errors["contact.emailId"] = "Valid email is required.";
+  }
+  if (!/^[6-9]\d{9}$/.test(mobile) || /^(\d)\1{9}$/.test(mobile)) {
+    errors["contact.mobileNumber"] =
+      "Valid 10-digit mobile number is required.";
+  }
+  if (!PAN_REGEX.test(panNo)) {
+    errors["personal.panNo"] = "Valid PAN is required (e.g., ABCDE1234F).";
+  }
+  if (address.length < 8 || hasFakeText(address)) {
+    errors["contact.residentialAddress"] =
+      "Valid residential address is required.";
+  }
+  if (
+    accountNumber.length < 9 ||
+    accountNumber.length > 18 ||
+    /^(\d)\1+$/.test(accountNumber)
+  ) {
+    errors["bankAndFinancial.bankAccount01"] =
+      "Primary bank account must be 9-18 digits.";
+  }
+  if (!IFSC_REGEX.test(ifscCode)) {
+    errors["bankAndFinancial.ifscCode"] = "Valid IFSC code is required.";
+  }
+
+  const sanitizedPersonal = { ...(body.personal || {}) };
+  delete sanitizedPersonal.aadhaarNo;
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    clean: {
+      fullName,
+      email,
+      mobile,
+      panNo,
+      personal: sanitizedPersonal,
+      contact: body.contact || {},
+      bankAndFinancial: body.bankAndFinancial || {},
+      advisorsAndDeclaration: body.advisorsAndDeclaration || {},
+      family: body.family || {},
+      extraDetails: body.extraDetails || {},
+    },
+  };
 }
 
 /* =========================================================
@@ -319,7 +563,7 @@ app.post("/api/admin/login", async (req, res) => {
     const totp = buildTotpInstance(admin.username, secretBase32);
     const pendingToken = jwt.sign(
       { id: admin.id, username: admin.username, stage: "totp_pending" },
-      jwtSecret,
+      getJwtSecret(),
       { algorithm: "HS256", expiresIn: "5m" },
     );
 
@@ -338,7 +582,6 @@ app.post("/api/admin/login", async (req, res) => {
     return res.status(500).json({ message: "Server error during login." });
   }
 });
-
 /* =========================================================
 1B-1. SEND 6-DIGIT EMAIL RECOVERY OTP (FOR LOST PHONE / 2FA)
    ========================================================= */
@@ -380,7 +623,7 @@ app.post("/api/admin/send-recovery-otp", async (req, res) => {
       });
     }
 
-    if (!process.env.RESEND_API_KEY && !mailTransporter) {
+    if (!process.env.RESEND_API_KEY) {
       return res
         .status(500)
         .json({ message: "Email recovery is not configured on the server." });
@@ -405,7 +648,6 @@ app.post("/api/admin/send-recovery-otp", async (req, res) => {
       .json({ message: "Failed to send recovery OTP email." });
   }
 });
-
 /* =========================================================
 1B-2. ADMIN LOGIN — STEP 2 (VERIFY AUTH OTP OR EMAIL RECOVERY OTP)
    ========================================================= */
@@ -498,7 +740,7 @@ app.post("/api/admin/verify-otp", async (req, res) => {
 
     const token = jwt.sign(
       { id: admin.id, username: admin.username },
-      jwtSecret,
+      getJwtSecret(),
       { algorithm: "HS256", expiresIn: "7d" },
     );
 
@@ -579,6 +821,9 @@ app.put("/api/admin/credentials", requireAdmin, async (req, res) => {
       recoveryEmail: rows[0]?.recovery_email || "",
     });
   } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "Username already exists." });
+    }
     console.error("Credentials update error:", err);
     res.status(500).json({ message: "Failed to update credentials." });
   }
@@ -824,6 +1069,26 @@ app.get("/api/cards", requireAdmin, async (_req, res) => {
   }
 });
 
+app.get("/api/cards/:id/other-info-link", requireAdmin, async (req, res) => {
+  try {
+    const cardId = String(req.params.id || "").trim();
+    const [rows] = await pool.query(
+      "SELECT id FROM business_cards WHERE id = ? LIMIT 1",
+      [cardId],
+    );
+    if (!rows[0]) {
+      return res.status(404).json({ message: "Card not found." });
+    }
+
+    const token = createOtherInfoToken(rows[0].id);
+    const url = buildOtherInfoUrl(rows[0].id);
+    return res.json({ token, url });
+  } catch (err) {
+    console.error("Other info link error:", err);
+    return res.status(500).json({ message: "Failed to generate link." });
+  }
+});
+
 /* =========================================================
 4. CREATE NEW CARD BY ADMIN (Protected)
    ========================================================= */
@@ -887,31 +1152,86 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
       ? status
       : "approved";
 
-    await pool.query(
-      `INSERT INTO business_cards
-         (id, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        cardId,
+    let inserted = false;
+    for (let attempt = 0; attempt <= 10; attempt++) {
+      const publicSlug = buildPermanentSlugCandidate(
         cleanName,
-        cleanTitle,
-        cleanDepartment || null,
-        cleanVenture || null,
-        secretCodeHash,
-        cleanEmail,
-        cleanPhone,
-        address ? String(address).trim() : "",
-        cleanBlood || null,
-        cleanEmergency || null,
-        nextStatus,
-      ],
-    );
+        cardId,
+        attempt,
+      );
+      try {
+        await pool.query(
+          `INSERT INTO business_cards
+             (id, public_slug, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            cardId,
+            publicSlug,
+            cleanName,
+            cleanTitle,
+            cleanDepartment || null,
+            cleanVenture || null,
+            secretCodeHash,
+            cleanEmail,
+            cleanPhone,
+            address ? String(address).trim() : "",
+            cleanBlood || null,
+            cleanEmergency || null,
+            nextStatus,
+          ],
+        );
+        inserted = true;
+        break;
+      } catch (err) {
+        if (isPublicSlugDuplicateError(err) && attempt < 10) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!inserted) {
+      return res
+        .status(409)
+        .json({ message: "Could not allocate a unique card slug." });
+    }
 
     const [rows] = await pool.query(
       "SELECT * FROM business_cards WHERE id = ?",
       [cardId],
     );
-    res.status(201).json(mapCardRow(rows[0]));
+    const createdCard = rows[0];
+
+    const emailKey = `admin_create:${cardId}`;
+    if (cleanEmail && !sentSubmissionEmails.has(emailKey)) {
+      sentSubmissionEmails.add(emailKey);
+      try {
+        const cardSlug = resolveCardSlug(createdCard);
+        if (nextStatus === "approved") {
+          await sendEmployeeCardEmail({
+            to: cleanEmail,
+            employeeName: cleanName,
+            cardSlugOrId: cardSlug,
+            cardId,
+            otherInfoUrl: buildOtherInfoUrl(cardId),
+            thankYouMessage:
+              "Thank you! Your digital card has been approved and is now live.",
+          });
+        } else {
+          await sendEmployeeVerificationPendingEmail({
+            to: cleanEmail,
+            employeeName: cleanName,
+            designation: cleanTitle,
+            companyOrDivision: cleanVenture || cleanDepartment || "-",
+          });
+        }
+      } catch (mailErr) {
+        sentSubmissionEmails.delete(emailKey);
+        console.error("Admin create card email failed:", mailErr.message);
+      }
+    }
+
+    res.status(201).json(mapCardRow(createdCard));
   } catch (err) {
     if (err?.code === "ER_DUP_ENTRY") {
       return res.status(409).json({
@@ -924,7 +1244,7 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
 });
 
 /* =========================================================
-5. UPDATE CARD BY ADMIN (Protected)
+5. UPDATE CARD BY ADMIN (Protected — public_slug & id immutable)
    ========================================================= */
 app.put("/api/cards/:id", requireAdmin, async (req, res) => {
   try {
@@ -1070,25 +1390,115 @@ app.patch("/api/cards/:id/status", requireAdmin, async (req, res) => {
         .json({ message: "Status must be 'approved' or 'rejected'." });
     }
 
-    const [result] = await pool.query(
-      "UPDATE business_cards SET status = ? WHERE id = ?",
-      [nextStatus, req.params.id],
+    const [existingRows] = await pool.query(
+      "SELECT * FROM business_cards WHERE id = ?",
+      [req.params.id],
     );
-
-    if (result.affectedRows === 0) {
+    const previousCard = existingRows[0];
+    if (!previousCard) {
       return res.status(404).json({ message: "Card not found." });
     }
+
+    await pool.query("UPDATE business_cards SET status = ? WHERE id = ?", [
+      nextStatus,
+      req.params.id,
+    ]);
 
     const [rows] = await pool.query(
       "SELECT * FROM business_cards WHERE id = ?",
       [req.params.id],
     );
-    res.json(mapCardRow(rows[0]));
+    const card = rows[0];
+
+    if (
+      nextStatus === "approved" &&
+      previousCard.status !== "approved" &&
+      card?.email
+    ) {
+      try {
+        const cardSlug = resolveCardSlug(card);
+        await sendEmployeeCardEmail({
+          to: card.email,
+          employeeName: card.full_name,
+          cardSlugOrId: cardSlug,
+          cardId: card.id,
+          otherInfoUrl: buildOtherInfoUrl(card.id),
+          thankYouMessage:
+            "Thank you! Your digital card has been approved and is now live.",
+        });
+      } catch (mailErr) {
+        console.error("Approval card email failed:", mailErr.message);
+      }
+    }
+
+    res.json(mapCardRow(card));
   } catch (err) {
     console.error("Card status update error:", err);
     res
       .status(500)
       .json({ message: err?.message || "Failed to update card status." });
+  }
+});
+
+/* =========================================================
+6B. RESEND CARD EMAIL BY ADMIN (Protected)
+   ========================================================= */
+app.post("/api/cards/:id/resend-email", requireAdmin, async (req, res) => {
+  try {
+    const cardLookup = String(req.params.id || "").trim();
+    if (!cardLookup) {
+      return res.status(400).json({ message: "Card ID or slug is required." });
+    }
+
+    const [rows] = await pool.query(
+      "SELECT * FROM business_cards WHERE id = ? OR LOWER(public_slug) = LOWER(?) LIMIT 1",
+      [cardLookup, cardLookup],
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({ message: "Card not found." });
+    }
+
+    const cardRow = rows[0];
+    const cleanEmail = normalizeEmail(cardRow.email);
+
+    if (!cleanEmail) {
+      return res
+        .status(400)
+        .json({ message: "This employee does not have an email saved." });
+    }
+
+    const cardSlug = resolveCardSlug(cardRow);
+    const employeeName = cardRow.full_name || "Employee";
+
+    if (String(cardRow.status || "").toLowerCase() === "approved") {
+      await sendEmployeeCardEmail({
+        to: cleanEmail,
+        employeeName,
+        cardSlugOrId: cardSlug,
+        cardId: cardRow.id,
+        otherInfoUrl: buildOtherInfoUrl(cardRow.id),
+        thankYouMessage: "Here is your digital business card link and QR code.",
+      });
+    } else {
+      await sendEmployeeVerificationPendingEmail({
+        to: cleanEmail,
+        employeeName,
+        designation: cardRow.title || "-",
+        companyOrDivision: cardRow.venture || cardRow.department || "-",
+      });
+    }
+
+    res.json({
+      ok: true,
+      message: `Email resent to ${cleanEmail}.`,
+      publicSlug: cardSlug,
+    });
+  } catch (err) {
+    console.error("Resend card email error:", err);
+    res
+      .status(500)
+      .json({ message: err?.message || "Failed to resend email." });
   }
 });
 
@@ -1159,24 +1569,67 @@ app.post("/api/public/cards", async (req, res) => {
     }
 
     const cardId = String(Date.now());
+    let assignedSlug = null;
 
-    await pool.query(
-      `INSERT INTO business_cards
-         (id, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'pending')`,
-      [
-        cardId,
+    for (let attempt = 0; attempt <= 10; attempt++) {
+      const publicSlug = buildPermanentSlugCandidate(
         cleanName,
-        cleanTitle,
-        cleanDepartment || null,
-        cleanVenture || null,
-        cleanEmail,
-        cleanPhone,
-        address ? String(address).trim() : "",
-        cleanBlood || null,
-        cleanEmergency || null,
-      ],
-    );
+        cardId,
+        attempt,
+      );
+      try {
+        await pool.query(
+          `INSERT INTO business_cards
+             (id, public_slug, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'pending')`,
+          [
+            cardId,
+            publicSlug,
+            cleanName,
+            cleanTitle,
+            cleanDepartment || null,
+            cleanVenture || null,
+            cleanEmail,
+            cleanPhone,
+            address ? String(address).trim() : "",
+            cleanBlood || null,
+            cleanEmergency || null,
+          ],
+        );
+        assignedSlug = publicSlug;
+        break;
+      } catch (err) {
+        if (isPublicSlugDuplicateError(err) && attempt < 10) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!assignedSlug) {
+      return res
+        .status(409)
+        .json({ message: "Could not allocate a unique card slug." });
+    }
+
+    const emailKey = `submit:${cardId}`;
+    let emailSentForSubmission = sentSubmissionEmails.has(emailKey);
+
+    if (cleanEmail && !emailSentForSubmission) {
+      emailSentForSubmission = true;
+      sentSubmissionEmails.add(emailKey);
+      try {
+        await sendEmployeeVerificationPendingEmail({
+          to: cleanEmail,
+          employeeName: cleanName,
+          designation: cleanTitle,
+          companyOrDivision: cleanVenture || cleanDepartment || "-",
+        });
+      } catch (mailErr) {
+        sentSubmissionEmails.delete(emailKey);
+        console.error("Public card email failed:", mailErr.message);
+      }
+    }
 
     const [rows] = await pool.query(
       "SELECT * FROM business_cards WHERE id = ?",
@@ -1195,8 +1648,151 @@ app.post("/api/public/cards", async (req, res) => {
 });
 
 /* =========================================================
-9. PUBLIC CARD LOOKUP BY ID OR NAME SLUG (Approved only)
+8B. PUBLIC QR CODE PNG DOWNLOAD (Matches Admin Dashboard & Email)
    ========================================================= */
+app.get("/api/public/cards/:slugOrId/qr.png", async (req, res) => {
+  try {
+    const rawParam = String(req.params.slugOrId || "").trim();
+    if (!rawParam) {
+      return res.status(400).send("Invalid card id or slug.");
+    }
+
+    const target = rawParam.toLowerCase();
+    const normalizedNameTarget = target.replace(/-\d+$/, "");
+
+    const [rows] = await pool.query(
+      "SELECT id, public_slug, full_name FROM business_cards",
+    );
+    const matched = rows.find((row) =>
+      normalizeCardSlugMatch(row, target, normalizedNameTarget),
+    );
+
+    if (!matched) {
+      return res.status(404).send("Card not found.");
+    }
+
+    const matchedSlug = resolveCardSlug(matched);
+    const cardUrl = buildCardUrl(matchedSlug);
+    const qrBuffer = await generateBrandedQrPng(cardUrl, 320);
+
+    const safeSlug = String(matchedSlug).replace(/[^a-zA-Z0-9_-]+/g, "-");
+    res.setHeader("Content-Type", "image/png");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${safeSlug}-qr.png"`,
+    );
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(qrBuffer);
+  } catch (err) {
+    console.error("QR PNG generation failed:", err);
+    return res.status(500).send("Failed to generate QR code.");
+  }
+});
+
+/* =========================================================
+8C. PUBLIC OTHER INFORMATION (Prefill & Upsert by Token / Code)
+   ========================================================= */
+app.get("/api/public/other-information/by-code/:code", async (req, res) => {
+  try {
+    await ensureOtherInformationSchema();
+    const code = String(req.params.code || "").trim();
+    if (!code) {
+      return res.status(400).json({ message: "Code is required." });
+    }
+
+    const { card, usedToken } = await findCardByOtherInfoCode(code);
+    if (!card) {
+      return res
+        .status(404)
+        .json({ message: `Card not found for code: ${code}` });
+    }
+
+    const [existingRows] = await pool.query(
+      "SELECT * FROM employee_other_information WHERE card_id = ? LIMIT 1",
+      [card.id],
+    );
+
+    const mapped = mapCardRow(card);
+    return res.json({
+      card: {
+        ...mapped,
+        id: usedToken ? "verified" : mapped.id,
+      },
+      otherInformation: existingRows[0] || null,
+    });
+  } catch (err) {
+    console.error("GET other-information error:", err);
+    return res
+      .status(500)
+      .json({ message: "Failed to load other information." });
+  }
+});
+
+app.post("/api/public/other-information/by-code/:code", async (req, res) => {
+  try {
+    await ensureOtherInformationSchema();
+    const code = String(req.params.code || "").trim();
+    if (!code) {
+      return res.status(400).json({ message: "Code is required." });
+    }
+
+    const { card } = await findCardByOtherInfoCode(code);
+    if (!card) {
+      return res
+        .status(404)
+        .json({ message: `Card not found for code: ${code}` });
+    }
+
+    const { valid, errors, clean } = validateOtherInfoPayload(req.body);
+    if (!valid) {
+      return res.status(422).json({ message: "Validation failed.", errors });
+    }
+
+    await pool.query(
+      `
+      INSERT INTO employee_other_information (
+        card_id, full_name, email, mobile, pan_no,
+        personal_json, contact_json, bank_financial_json,
+        advisors_declaration_json, family_json, extra_details_json
+      )
+      VALUES (?, ?, ?, ?, ?, CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON), CAST(? AS JSON))
+      ON DUPLICATE KEY UPDATE
+        full_name = VALUES(full_name),
+        email = VALUES(email),
+        mobile = VALUES(mobile),
+        pan_no = VALUES(pan_no),
+        personal_json = VALUES(personal_json),
+        contact_json = VALUES(contact_json),
+        bank_financial_json = VALUES(bank_financial_json),
+        advisors_declaration_json = VALUES(advisors_declaration_json),
+        family_json = VALUES(family_json),
+        extra_details_json = VALUES(extra_details_json),
+        updated_at = CURRENT_TIMESTAMP
+      `,
+      [
+        card.id,
+        clean.fullName,
+        clean.email,
+        clean.mobile,
+        clean.panNo,
+        JSON.stringify(clean.personal),
+        JSON.stringify(clean.contact),
+        JSON.stringify(clean.bankAndFinancial),
+        JSON.stringify(clean.advisorsAndDeclaration),
+        JSON.stringify(clean.family),
+        JSON.stringify(clean.extraDetails),
+      ],
+    );
+
+    return res.json({ ok: true, cardId: card.id });
+  } catch (err) {
+    console.error("POST other-information error:", err);
+    return res
+      .status(500)
+      .json({ message: "Failed to save other information." });
+  }
+});
+
 app.get("/api/public/cards/:slugOrId", async (req, res) => {
   try {
     const target = String(req.params.slugOrId || "")
@@ -1204,48 +1800,53 @@ app.get("/api/public/cards/:slugOrId", async (req, res) => {
       .toLowerCase();
     const normalizedNameTarget = target.replace(/-\d+$/, "");
 
-    const [rows] = await pool.query(
-      "SELECT * FROM business_cards WHERE status = 'approved'",
+    const [rows] = await pool.query("SELECT * FROM business_cards");
+
+    const matched = rows.find((row) =>
+      normalizeCardSlugMatch(row, target, normalizedNameTarget),
     );
-
-    const matched = rows.find((row) => {
-      const rowId = String(row.id || "").toLowerCase();
-      const nameSlug = String(row.full_name || "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "");
-
-      if (!nameSlug) return rowId === target;
-
-      return (
-        rowId === target ||
-        nameSlug === target ||
-        (normalizedNameTarget && nameSlug === normalizedNameTarget) ||
-        (normalizedNameTarget.length >= 3 &&
-          nameSlug.startsWith(normalizedNameTarget))
-      );
-    });
 
     if (!matched) {
       return res.status(404).json({ message: "Card not found." });
     }
 
-    res.json(mapCardRow(matched));
+    const status = String(matched.status || "approved").toLowerCase();
+    if (status !== "approved") {
+      return res.status(403).json({
+        status,
+        card: {
+          id: matched.id,
+          publicSlug: resolveCardSlug(matched),
+          fullName: matched.full_name,
+          title: matched.title,
+          department: matched.department || matched.dep || "",
+          venture: matched.venture || "",
+        },
+        message:
+          status === "rejected"
+            ? "This digital card was not approved during review."
+            : "This digital card is currently pending administrator approval.",
+      });
+    }
+
+    return res.json(mapCardRow(matched));
   } catch (err) {
     console.error("Public card lookup error:", err);
-    res
+    return res
       .status(500)
       .json({ message: err?.message || "Failed to fetch public card." });
   }
 });
 
 initializeDatabase()
+  .then(() => ensureVenturesSchema())
+  .then(() => ensureOtherInformationSchema())
   .then(() => {
     app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
-    console.error("Database initialization failed:", err);
+    console.error("Failed to initialize database:", err);
     process.exit(1);
   });

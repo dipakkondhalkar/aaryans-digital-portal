@@ -10,21 +10,39 @@ import { getShortCardUrl } from "../utils/card";
    SENIOR-LEVEL VIEW CARD MODAL (DARK & SHARP BROWN QR)
    ========================================================= */
 
-function createRandomNameCardUrl(card) {
+function getApiBaseUrl() {
+  const raw =
+    import.meta.env?.VITE_API_URL || import.meta.env?.VITE_API_BASE_URL || "";
+  return String(raw).trim().replace(/\/+$/, "");
+}
+
+function getCardSlugOrId(card) {
+  const savedSlug = String(card?.publicSlug || card?.public_slug || "").trim();
+  if (savedSlug) return savedSlug;
+  return String(card?.id || "").trim();
+}
+
+function getPermanentCardUrl(card) {
   const origin =
     typeof window !== "undefined" && window.location?.origin
       ? window.location.origin
       : "https://aaryans-digital-portal.vercel.app";
 
-  const rawName = card?.fullName || card?.full_name || "";
-  const nameSlug =
-    String(rawName)
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "") || String(card?.id || "card");
+  const savedSlug = String(card?.publicSlug || card?.public_slug || "").trim();
 
-  const randomNum = Math.floor(100000 + Math.random() * 900000);
-  return `${origin}/card/${nameSlug}-${randomNum}`;
+  if (savedSlug) {
+    return `${origin}/card/${encodeURIComponent(savedSlug)}`;
+  }
+
+  return getShortCardUrl(card);
+}
+
+function getBackendQrUrl(card) {
+  const slugOrId = getCardSlugOrId(card);
+  if (!slugOrId) return "";
+  const base = getApiBaseUrl();
+  const path = `/api/public/cards/${encodeURIComponent(slugOrId)}/qr.png`;
+  return base ? `${base}${path}` : path;
 }
 
 export default function ViewCardModal({ card, onClose }) {
@@ -34,19 +52,57 @@ export default function ViewCardModal({ card, onClose }) {
   const [downloading, setDownloading] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [cardUrl, setCardUrl] = useState("");
+  const [qrPreviewUrl, setQrPreviewUrl] = useState("");
+  const [qrLoadError, setQrLoadError] = useState(false);
 
   const isBusy = downloading || sharing;
 
   useEffect(() => {
     if (!card) {
       setCardUrl("");
+      setQrPreviewUrl("");
+      setQrLoadError(false);
       return;
     }
 
-    const fallbackUrl = getShortCardUrl(card);
-    const nextRandomUrl = createRandomNameCardUrl(card) || fallbackUrl;
-    setCardUrl(nextRandomUrl);
+    setCardUrl(getPermanentCardUrl(card));
     setCopied(false);
+    setQrLoadError(false);
+
+    const qrEndpoint = getBackendQrUrl(card);
+    if (!qrEndpoint) {
+      setQrPreviewUrl("");
+      setQrLoadError(true);
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl = "";
+
+    (async () => {
+      try {
+        const response = await fetch(qrEndpoint, { cache: "no-store" });
+        if (!response.ok) {
+          throw new Error(`QR fetch failed (${response.status})`);
+        }
+        const blob = await response.blob();
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setQrPreviewUrl(objectUrl);
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Failed to load backend QR preview:", err);
+          setQrLoadError(true);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
   }, [card]);
 
   useEffect(() => {
@@ -65,9 +121,13 @@ export default function ViewCardModal({ card, onClose }) {
   if (!card) return null;
 
   const memberName = card.fullName || card.full_name || "Business Card";
-  const activeCardUrl = cardUrl || getShortCardUrl(card);
+  const activeCardUrl = cardUrl || getPermanentCardUrl(card);
 
   const getSafeFileName = () => {
+    const slug = getCardSlugOrId(card);
+    if (slug) {
+      return slug.replace(/[^a-zA-Z0-9_-]+/g, "-").toLowerCase();
+    }
     return (
       memberName
         .trim()
@@ -77,101 +137,33 @@ export default function ViewCardModal({ card, onClose }) {
     );
   };
 
-  const imageToDataUrl = async (imageUrl) => {
-    const response = await fetch(imageUrl);
-
-    if (!response.ok) {
-      throw new Error("Unable to load Aaryans logo.");
+  const fetchBackendQrBlob = async () => {
+    const qrEndpoint = getBackendQrUrl(card);
+    if (!qrEndpoint) {
+      throw new Error("Missing card ID or slug for QR download.");
     }
 
-    const blob = await response.blob();
-
-    return await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-
-      reader.onloadend = () => {
-        resolve(reader.result);
-      };
-
-      reader.onerror = reject;
-
-      reader.readAsDataURL(blob);
-    });
+    const response = await fetch(qrEndpoint, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`Unable to fetch QR PNG (${response.status}).`);
+    }
+    return response.blob();
   };
 
-  const createQRImage = async () => {
-    const svg = qrRef.current?.querySelector("svg");
+  const triggerBlobDownload = (blob, filename) => {
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
 
-    if (!svg) {
-      throw new Error("QR code not found.");
-    }
+    link.href = downloadUrl;
+    link.download = filename;
 
-    const clonedSvg = svg.cloneNode(true);
-    const logoDataUrl = await imageToDataUrl(aaryansLogo);
-    const imageElement = clonedSvg.querySelector("image");
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
 
-    if (imageElement) {
-      imageElement.setAttribute("href", logoDataUrl);
-      imageElement.setAttributeNS(
-        "http://www.w3.org/1999/xlink",
-        "xlink:href",
-        logoDataUrl,
-      );
-    }
-
-    const originalViewBox = svg.getAttribute("viewBox");
-    if (originalViewBox) {
-      clonedSvg.setAttribute("viewBox", originalViewBox);
-    }
-
-    const finalSize = 1200;
-
-    clonedSvg.setAttribute("width", finalSize);
-    clonedSvg.setAttribute("height", finalSize);
-    clonedSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-
-    const svgData = new XMLSerializer().serializeToString(clonedSvg);
-    const svgBlob = new Blob([svgData], {
-      type: "image/svg+xml;charset=utf-8",
-    });
-    const svgUrl = URL.createObjectURL(svgBlob);
-
-    try {
-      const image = new Image();
-
-      await new Promise((resolve, reject) => {
-        image.onload = resolve;
-        image.onerror = reject;
-        image.src = svgUrl;
-      });
-
-      const canvas = document.createElement("canvas");
-      canvas.width = finalSize;
-      canvas.height = finalSize;
-
-      const context = canvas.getContext("2d");
-      if (!context) {
-        throw new Error("Canvas is not supported.");
-      }
-
-      context.fillStyle = "#ffffff";
-      context.fillRect(0, 0, finalSize, finalSize);
-
-      context.imageSmoothingEnabled = false;
-      context.drawImage(image, 0, 0, finalSize, finalSize);
-
-      const pngBlob = await new Promise((resolve) => {
-        canvas.toBlob(resolve, "image/png", 1);
-      });
-
-      if (!pngBlob) {
-        throw new Error("Unable to create QR image.");
-      }
-
-      return pngBlob;
-    } finally {
-      URL.revokeObjectURL(svgUrl);
-    }
+    setTimeout(() => {
+      URL.revokeObjectURL(downloadUrl);
+    }, 1000);
   };
 
   const handleDownloadQR = async () => {
@@ -179,20 +171,8 @@ export default function ViewCardModal({ card, onClose }) {
 
     try {
       setDownloading(true);
-      const pngBlob = await createQRImage();
-      const downloadUrl = URL.createObjectURL(pngBlob);
-      const link = document.createElement("a");
-
-      link.href = downloadUrl;
-      link.download = `${getSafeFileName()}-qr.png`;
-
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-
-      setTimeout(() => {
-        URL.revokeObjectURL(downloadUrl);
-      }, 1000);
+      const pngBlob = await fetchBackendQrBlob();
+      triggerBlobDownload(pngBlob, `${getSafeFileName()}-qr.png`);
     } catch (error) {
       console.error("QR download failed:", error);
       alert("Unable to download QR code.");
@@ -206,10 +186,9 @@ export default function ViewCardModal({ card, onClose }) {
 
     try {
       setSharing(true);
-      const pngBlob = await createQRImage();
-      const file = new File([pngBlob], `${getSafeFileName()}-qr.png`, {
-        type: "image/png",
-      });
+      const pngBlob = await fetchBackendQrBlob();
+      const fileName = `${getSafeFileName()}-qr.png`;
+      const file = new File([pngBlob], fileName, { type: "image/png" });
       const shareMessage = `QR code for ${memberName} Digital Card.`;
 
       if (
@@ -227,20 +206,7 @@ export default function ViewCardModal({ card, onClose }) {
         return;
       }
 
-      const downloadUrl = URL.createObjectURL(pngBlob);
-      const link = document.createElement("a");
-
-      link.href = downloadUrl;
-      link.download = `${getSafeFileName()}-qr.png`;
-
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-
-      setTimeout(() => {
-        URL.revokeObjectURL(downloadUrl);
-      }, 1000);
-
+      triggerBlobDownload(pngBlob, fileName);
       alert(
         "This browser cannot share image files. The QR image has been downloaded instead.",
       );
@@ -339,27 +305,39 @@ export default function ViewCardModal({ card, onClose }) {
                     ref={qrRef}
                     className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg border border-[#4A2511]/25 bg-white p-1.5"
                   >
-                    <QRCodeSVG
-                      value={activeCardUrl}
-                      size={212}
-                      level="Q"
-                      includeMargin={true}
-                      fgColor="#2B1509"
-                      bgColor="#ffffff"
-                      imageSettings={{
-                        src: aaryansLogo,
-                        width: 36,
-                        height: 22,
-                        excavate: true,
-                      }}
-                    />
+                    {qrPreviewUrl ? (
+                      <img
+                        src={qrPreviewUrl}
+                        alt={`QR code for ${memberName}`}
+                        className="h-full w-full object-contain"
+                      />
+                    ) : qrLoadError ? (
+                      <QRCodeSVG
+                        value={activeCardUrl}
+                        size={212}
+                        level="Q"
+                        includeMargin={true}
+                        fgColor="#2B1509"
+                        bgColor="#ffffff"
+                        imageSettings={{
+                          src: aaryansLogo,
+                          width: 36,
+                          height: 22,
+                          excavate: true,
+                        }}
+                      />
+                    ) : (
+                      <span className="text-[11px] font-semibold text-[#5C2E16]">
+                        Loading QR...
+                      </span>
+                    )}
                   </div>
                 </div>
 
                 {/* Helper Pill */}
                 <div className="mx-auto mt-3 flex items-center justify-center rounded-lg border border-[#5C2E16]/25 bg-[#F7EFE8] px-3 py-1.5">
                   <p className="text-center text-[10px] font-bold text-[#4A2511] sm:text-[11px]">
-                    Dark brown QR • Crisp scan &amp; 1200px PNG export
+                    Dark brown QR • Exact match with email &amp; PNG export
                   </p>
                 </div>
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Search,
@@ -6,10 +7,14 @@ import {
   Trash2,
   Edit,
   Check,
+  CheckCircle2,
+  AlertCircle,
   X,
+  Mail,
   ChevronLeft,
   ChevronRight,
   Building2,
+  Send,
 } from "lucide-react";
 
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
@@ -30,12 +35,17 @@ export default function CardDatabase({
   onEdit,
   onDelete,
   onStatusChange,
+  onResendEmail,
+  resendingId = "",
 }) {
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [cardToDelete, setCardToDelete] = useState(null);
   const [deletingCard, setDeletingCard] = useState(false);
+  const [cardToResend, setCardToResend] = useState(null);
+  const [resendingCardId, setResendingCardId] = useState(null);
+  const [resendResult, setResendResult] = useState(null); // { type: "success" | "error", title, message, recipient }
 
   const safeCards = Array.isArray(cards) ? cards : [];
   const query = search.trim().toLowerCase();
@@ -70,6 +80,33 @@ export default function CardDatabase({
     setCurrentPage(1);
   }, [search, activeTab, safeCards.length]);
 
+  const isConfirmingResend =
+    Boolean(resendingCardId) ||
+    (cardToResend && String(resendingId) === String(cardToResend.id));
+
+  useEffect(() => {
+    if (!cardToResend && !resendResult) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        if (resendResult) {
+          setResendResult(null);
+        } else if (cardToResend && !isConfirmingResend) {
+          setCardToResend(null);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [cardToResend, resendResult, isConfirmingResend]);
+
   const totalPages = Math.max(1, Math.ceil(filteredCards.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
   const startIndex = (safePage - 1) * PAGE_SIZE;
@@ -87,6 +124,51 @@ export default function CardDatabase({
       setCardToDelete(null);
     } finally {
       setDeletingCard(false);
+    }
+  };
+
+  const handleRequestResend = (card) => {
+    const recipient = String(card?.email || "").trim();
+    if (!recipient) {
+      setResendResult({
+        type: "error",
+        title: "Email Not Sent",
+        message: "No email address is saved for this card.",
+        recipient: "",
+      });
+      return;
+    }
+    setCardToResend(card);
+  };
+
+  const handleConfirmResend = async () => {
+    if (!cardToResend || resendingCardId) return;
+
+    const card = cardToResend;
+    const recipient = String(card.email || "").trim();
+
+    try {
+      setResendingCardId(card.id);
+      const res = await onResendEmail?.(card);
+      setCardToResend(null);
+      setResendResult({
+        type: "success",
+        title: "Email Sent Successfully",
+        message:
+          res?.message ||
+          `Digital card and QR code email sent to ${recipient}.`,
+        recipient,
+      });
+    } catch (err) {
+      setCardToResend(null);
+      setResendResult({
+        type: "error",
+        title: "Email Delivery Failed",
+        message: err?.message || "Failed to resend email.",
+        recipient,
+      });
+    } finally {
+      setResendingCardId(null);
     }
   };
 
@@ -116,23 +198,41 @@ export default function CardDatabase({
     );
   };
 
+  const resendName =
+    cardToResend?.fullName || cardToResend?.full_name || "this employee";
+  const resendEmail = String(cardToResend?.email || "").trim();
+  const resendDept = cardToResend?.department || cardToResend?.dep || "";
+
+  const renderResendButton = (card, isResending, hasEmail) => (
+    <button
+      type="button"
+      onClick={() => handleRequestResend(card)}
+      disabled={!hasEmail || isResending}
+      title={hasEmail ? `Resend email to ${card.email}` : "No email saved"}
+      className="inline-flex items-center gap-1 rounded-lg border border-[#4A2511]/25 bg-[#FAF4EE] px-3 py-1.5 text-[#4A2511] transition hover:bg-[#EFE2D5] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <Mail className="h-3.5 w-3.5" />
+      <span>{isResending ? "Sending..." : "Resend"}</span>
+    </button>
+  );
+
   return (
     <div className="space-y-3">
       {/* SEARCH + FILTER TABS PANEL */}
-      <div className="rounded-2xl border bg-white p-3.5 shadow-sm space-y-3">
+      <div className="space-y-3 rounded-2xl border bg-white p-3.5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               placeholder="Search name, dept, venture, ID or email..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/60 pl-9 pr-3.5 py-2 text-xs sm:text-sm text-slate-800 outline-none focus:border-slate-400 focus:bg-white transition"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2 pl-9 pr-3.5 text-xs text-slate-800 outline-none transition focus:border-slate-400 focus:bg-white sm:text-sm"
             />
           </div>
 
-          <div className="text-xs text-slate-500 whitespace-nowrap">
+          <div className="whitespace-nowrap text-xs text-slate-500">
             Showing <b className="text-slate-900">{paginatedCards.length}</b> of{" "}
             <b className="text-slate-900">{filteredCards.length}</b> (Total:{" "}
             <b className="text-slate-900">{safeCards.length}</b>)
@@ -148,7 +248,7 @@ export default function CardDatabase({
                 key={tab.key}
                 type="button"
                 onClick={() => setActiveTab(tab.key)}
-                className={`rounded-lg py-1.5 px-2 text-center transition ${
+                className={`rounded-lg px-2 py-1.5 text-center transition ${
                   isActive
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-600 hover:text-slate-900"
@@ -170,6 +270,10 @@ export default function CardDatabase({
             card.status || "approved",
           ).toLowerCase();
           const isApproved = normalizedStatus === "approved";
+          const isResending =
+            String(resendingId) === String(card.id) ||
+            String(resendingCardId) === String(card.id);
+          const hasEmail = Boolean(String(card.email || "").trim());
 
           return (
             <div
@@ -180,12 +284,12 @@ export default function CardDatabase({
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-bold text-slate-900 truncate">
+                    <h3 className="truncate text-sm font-bold text-slate-900">
                       {displayName}
                     </h3>
                     {renderStatusPill(normalizedStatus)}
                     {card.title && (
-                      <span className="text-xs text-slate-500 truncate">
+                      <span className="truncate text-xs text-slate-500">
                         · {card.title}
                       </span>
                     )}
@@ -197,11 +301,11 @@ export default function CardDatabase({
                     )}
                   </div>
 
-                  <p className="text-xs text-slate-600 truncate">
+                  <p className="truncate text-xs text-slate-600">
                     {card.email}
                   </p>
 
-                  <div className="pt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
+                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 pt-0.5 text-[11px] text-slate-500">
                     {card.phone && <span>Phone: +91 {card.phone}</span>}
                     {card.bloodGroup && (
                       <span className="font-semibold text-slate-700">
@@ -236,18 +340,18 @@ export default function CardDatabase({
                         <button
                           type="button"
                           onClick={() => onStatusChange(card.id, "approved")}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-white hover:bg-emerald-700 transition"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-white transition hover:bg-emerald-700"
                         >
-                          <Check className="w-3.5 h-3.5" />
+                          <Check className="h-3.5 w-3.5" />
                           <span>Approve</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => onStatusChange(card.id, "rejected")}
-                          className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-white hover:bg-rose-700 transition"
+                          className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-white transition hover:bg-rose-700"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X className="h-3.5 w-3.5" />
                           <span>Reject</span>
                         </button>
                       </>
@@ -256,38 +360,44 @@ export default function CardDatabase({
                     <button
                       type="button"
                       onClick={() => onView(card)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-700 hover:bg-slate-50 transition"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-700 transition hover:bg-slate-50"
                     >
-                      <Eye className="w-3.5 h-3.5" />
+                      <Eye className="h-3.5 w-3.5" />
                       <span>View</span>
                     </button>
+
+                    {onResendEmail &&
+                      renderResendButton(card, isResending, hasEmail)}
                   </>
                 ) : (
                   <>
                     <button
                       type="button"
                       onClick={() => onView(card)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-700 hover:bg-slate-50 transition"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-700 transition hover:bg-slate-50"
                     >
-                      <Eye className="w-3.5 h-3.5" />
+                      <Eye className="h-3.5 w-3.5" />
                       <span>View</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onEdit({ ...card })}
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-1.5 text-amber-800 hover:bg-amber-100 transition"
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-1.5 text-amber-800 transition hover:bg-amber-100"
                     >
-                      <Edit className="w-3.5 h-3.5 text-amber-700" />
+                      <Edit className="h-3.5 w-3.5 text-amber-700" />
                       <span>Edit</span>
                     </button>
+
+                    {onResendEmail &&
+                      renderResendButton(card, isResending, hasEmail)}
 
                     <button
                       type="button"
                       onClick={() => setCardToDelete(card)}
-                      className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-rose-600 hover:bg-rose-50 transition"
+                      className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-rose-600 transition hover:bg-rose-50"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" />
                       <span>Delete</span>
                     </button>
                   </>
@@ -317,7 +427,7 @@ export default function CardDatabase({
               type="button"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={safePage <= 1}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               <span>Prev</span>
@@ -344,7 +454,7 @@ export default function CardDatabase({
               type="button"
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
               disabled={safePage >= totalPages}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-40"
             >
               <span>Next</span>
               <ChevronRight className="h-3.5 w-3.5" />
@@ -352,6 +462,175 @@ export default function CardDatabase({
           </div>
         </div>
       )}
+
+      {/* CENTERED PREMIUM RESEND CONFIRMATION MODAL */}
+      {cardToResend &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resend-confirm-title"
+            onClick={() => !isConfirmingResend && setCardToResend(null)}
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[2px]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md overflow-hidden rounded-2xl border border-[#4A2511]/20 bg-white shadow-2xl"
+            >
+              <div className="h-1.5 w-full bg-gradient-to-r from-[#2B1509] via-[#5B1B20] to-[#C89B4B]" />
+
+              <div className="p-6 text-center">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#C89B4B]/40 bg-[#FAF4EE] text-[#4A2511] shadow-inner">
+                  <Mail className="h-6 w-6 text-[#5B1B20]" />
+                </div>
+
+                <h3
+                  id="resend-confirm-title"
+                  className="mt-3.5 text-lg font-extrabold tracking-tight text-[#2B1509]"
+                >
+                  Resend Digital Card Email?
+                </h3>
+
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-sm">
+                  This will send the latest digital card link and matching QR
+                  code to:
+                </p>
+
+                <div className="mt-4 rounded-xl border border-[#4A2511]/15 bg-[#FAF7F4] px-4 py-3 text-center">
+                  <p className="text-sm font-bold text-[#2B1509]">
+                    {resendName}
+                  </p>
+                  <p className="mt-0.5 break-all text-xs font-medium text-[#5B1B20]">
+                    {resendEmail}
+                  </p>
+                  {resendDept && (
+                    <span className="mt-2 inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-slate-200">
+                      <Building2 className="h-3 w-3 text-[#5B1B20]" />
+                      {resendDept}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-5 grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isConfirmingResend}
+                    onClick={() => setCardToResend(null)}
+                    className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isConfirmingResend}
+                    onClick={handleConfirmResend}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#4A2511] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#34190B] disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
+                  >
+                    <Send className="h-3.5 w-3.5 text-[#E2BA6E]" />
+                    <span>
+                      {isConfirmingResend ? "Sending..." : "Confirm Resend"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* CENTERED GREEN / RED EMAIL STATUS BOX */}
+      {resendResult &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resend-result-title"
+            onClick={() => setResendResult(null)}
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[2px]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-sm overflow-hidden rounded-2xl border shadow-2xl ${
+                resendResult.type === "success"
+                  ? "border-emerald-300/80 bg-gradient-to-b from-emerald-50 to-white"
+                  : "border-rose-300/80 bg-gradient-to-b from-rose-50 to-white"
+              }`}
+            >
+              <div
+                className={`h-1.5 w-full ${
+                  resendResult.type === "success"
+                    ? "bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-500"
+                    : "bg-gradient-to-r from-rose-700 via-rose-600 to-red-500"
+                }`}
+              />
+
+              <div className="p-6 text-center">
+                <div
+                  className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border shadow-sm ${
+                    resendResult.type === "success"
+                      ? "border-emerald-200 bg-emerald-100 text-emerald-700"
+                      : "border-rose-200 bg-rose-100 text-rose-700"
+                  }`}
+                >
+                  {resendResult.type === "success" ? (
+                    <CheckCircle2 className="h-7 w-7" />
+                  ) : (
+                    <AlertCircle className="h-7 w-7" />
+                  )}
+                </div>
+
+                <h3
+                  id="resend-result-title"
+                  className={`mt-3.5 text-lg font-extrabold tracking-tight ${
+                    resendResult.type === "success"
+                      ? "text-emerald-950"
+                      : "text-rose-950"
+                  }`}
+                >
+                  {resendResult.title}
+                </h3>
+
+                <p
+                  className={`mt-1.5 text-xs leading-relaxed sm:text-sm ${
+                    resendResult.type === "success"
+                      ? "text-emerald-800"
+                      : "text-rose-800"
+                  }`}
+                >
+                  {resendResult.message}
+                </p>
+
+                {resendResult.recipient && (
+                  <div
+                    className={`mt-3.5 break-all rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                      resendResult.type === "success"
+                        ? "border-emerald-200 bg-white/90 text-emerald-900"
+                        : "border-rose-200 bg-white/90 text-rose-900"
+                    }`}
+                  >
+                    {resendResult.recipient}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setResendResult(null)}
+                  className={`mt-5 w-full rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-sm transition sm:text-sm ${
+                    resendResult.type === "success"
+                      ? "bg-emerald-600 hover:bg-emerald-700"
+                      : "bg-rose-600 hover:bg-rose-700"
+                  }`}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       <ConfirmDeleteModal
         isOpen={Boolean(cardToDelete)}

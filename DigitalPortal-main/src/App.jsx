@@ -9,6 +9,7 @@ import {
 import AdminPage from "./pages/AdminPage";
 import PublicFormPage from "./pages/PublicFormPage";
 import PublicCardView from "./pages/PublicCardView";
+import OtherInformationPage from "./pages/OtherInformationPage";
 import { STORAGE_KEYS } from "./config";
 import { readJSON, writeJSON } from "./utils/storage";
 
@@ -43,6 +44,15 @@ export default function App() {
             element={<PublicFormPage cards={cards} setCards={setCards} />}
           />
 
+          {/* OTHER INFORMATION FORM PAGE (unique token URL + legacy query fallback) */}
+          <Route
+            path="/otherInformation/:cardCode"
+            element={<OtherInformationPage cards={cards} />}
+          />
+          <Route
+            path="/otherInformation"
+            element={<OtherInformationPage cards={cards} />}
+          />
           {/* ADMIN LOGIN -> FORM + DATABASE */}
           <Route
             path="/"

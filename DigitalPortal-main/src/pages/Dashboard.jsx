@@ -15,6 +15,7 @@ import {
   createCardApi,
   updateCardApi,
   updateCardStatusApi,
+  resendCardEmailApi,
   deleteCardApi,
   updateAdminCredentials,
   fetchDepartments,
@@ -112,6 +113,7 @@ export default function Dashboard({
   const [departments, setDepartments] = useState([]);
   const [ventures, setVentures] = useState([]);
   const [isMutating, setIsMutating] = useState(false);
+  const [resendingId, setResendingId] = useState("");
   const [success, setSuccess] = useState("");
   const toastTimerRef = useRef(null);
 
@@ -167,6 +169,7 @@ export default function Dashboard({
   const syncCardsSilently = useCallback(async () => {
     if (
       isMutating ||
+      resendingId ||
       editingCard ||
       showSettings ||
       showDepartments ||
@@ -185,6 +188,7 @@ export default function Dashboard({
     }
   }, [
     isMutating,
+    resendingId,
     editingCard,
     showSettings,
     showDepartments,
@@ -313,6 +317,29 @@ export default function Dashboard({
       showSuccess(err.message);
     } finally {
       setIsMutating(false);
+    }
+  };
+
+  const handleResendEmail = async (card) => {
+    const email = String(card?.email || "").trim();
+    if (!email) {
+      const message = "No email saved for this card.";
+      showSuccess(message);
+      throw new Error(message);
+    }
+
+    const lookupId = String(
+      card?.id ?? card?.publicSlug ?? card?.public_slug ?? "",
+    ).trim();
+    if (!lookupId || resendingId === lookupId) {
+      return;
+    }
+
+    setResendingId(lookupId);
+    try {
+      return await resendCardEmailApi(lookupId);
+    } finally {
+      setResendingId("");
     }
   };
 
@@ -479,8 +506,8 @@ export default function Dashboard({
         onLogout={onLogout}
       />
 
-      <div className="max-w-[1600px] mx-auto p-4 md:p-8 grid lg:grid-cols-2 gap-8 items-start">
-        <div className="max-w-xl w-full mx-auto">
+      <div className="mx-auto grid max-w-[1600px] items-start gap-8 p-4 md:p-8 lg:grid-cols-2">
+        <div className="mx-auto w-full max-w-xl">
           <CardForm
             departments={departments}
             ventures={ventures}
@@ -488,9 +515,9 @@ export default function Dashboard({
           />
         </div>
 
-        <div className="max-w-6xl w-full min-w-0">
+        <div className="w-full max-w-6xl min-w-0">
           {loading ? (
-            <div className="bg-white p-8 rounded-2xl border shadow-sm text-center text-sm text-slate-500">
+            <div className="rounded-2xl border bg-white p-8 text-center text-sm text-slate-500 shadow-sm">
               Loading records from SQL database...
             </div>
           ) : (
@@ -500,6 +527,8 @@ export default function Dashboard({
               onEdit={setEditingCard}
               onDelete={deleteCard}
               onStatusChange={handleStatusChange}
+              onResendEmail={handleResendEmail}
+              resendingId={resendingId}
             />
           )}
         </div>

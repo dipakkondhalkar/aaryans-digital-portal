@@ -18,6 +18,11 @@ const createNameSlug = (name) => {
     .replace(/[^a-z0-9]+/g, "");
 };
 
+const normalizeSlug = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase();
+
 const loadImage = (src) => {
   return new Promise((resolve, reject) => {
     const image = new Image();
@@ -268,6 +273,7 @@ export default function PublicCardView() {
   const { id } = useParams();
 
   const [card, setCard] = useState(null);
+  const [approvalNotice, setApprovalNotice] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyAction, setBusyAction] = useState("");
@@ -280,9 +286,61 @@ export default function PublicCardView() {
       try {
         setLoading(true);
         setError("");
+        setApprovalNotice(null);
         setCard(null);
         setStatusMessage("");
 
+        const requestedSlug = normalizeSlug(id);
+
+        // 1. Always fetch from backend first so admin edits appear immediately
+        try {
+          const dbCard = await fetchPublicCard(id);
+          if (!active) return;
+
+          if (dbCard?.status === "pending" || dbCard?.status === "rejected") {
+            setApprovalNotice({
+              status: dbCard.status,
+              message:
+                dbCard.message ||
+                (dbCard.status === "rejected"
+                  ? "This digital card was not approved during review."
+                  : "This digital card is currently pending administrator approval."),
+              card: dbCard.card || null,
+            });
+            setLoading(false);
+            return;
+          }
+
+          if (dbCard) {
+            setCard(dbCard);
+            setLoading(false);
+            return;
+          }
+        } catch (apiError) {
+          const status = apiError?.status || apiError?.response?.status;
+          const payload = apiError?.data || apiError?.response?.data || {};
+
+          if (
+            status === 403 &&
+            (payload?.status === "pending" || payload?.status === "rejected")
+          ) {
+            if (active) {
+              setApprovalNotice({
+                status: payload.status,
+                message:
+                  payload.message ||
+                  "This digital card is currently pending administrator approval.",
+                card: payload.card || null,
+              });
+              setLoading(false);
+            }
+            return;
+          }
+
+          console.error("Backend card fetch error:", apiError);
+        }
+
+        // 2. Fallback 1: ?data= query param on network failure
         const params = new URLSearchParams(window.location.search);
         const encodedData = params.get("data");
 
@@ -291,14 +349,18 @@ export default function PublicCardView() {
             const qrCard = JSON.parse(encodedData);
 
             if (qrCard) {
-              const qrId = String(qrCard.id || "");
+              const qrId = normalizeSlug(qrCard.id);
+              const qrPublicSlug = normalizeSlug(
+                qrCard.publicSlug || qrCard.public_slug,
+              );
               const qrNameSlug = createNameSlug(
                 qrCard.fullName || qrCard.full_name,
               );
 
               if (
-                qrId === String(id) ||
-                qrNameSlug === String(id).toLowerCase()
+                qrId === requestedSlug ||
+                (qrPublicSlug && qrPublicSlug === requestedSlug) ||
+                qrNameSlug === requestedSlug
               ) {
                 if (active) {
                   setCard(qrCard);
@@ -312,19 +374,7 @@ export default function PublicCardView() {
           }
         }
 
-        try {
-          const dbCard = await fetchPublicCard(id);
-          if (!active) return;
-
-          if (dbCard) {
-            setCard(dbCard);
-            setLoading(false);
-            return;
-          }
-        } catch (apiError) {
-          console.error("Backend card fetch error:", apiError);
-        }
-
+        // 3. Fallback 2: localStorage cache on network failure
         try {
           const savedCards = localStorage.getItem(STORAGE_KEYS.cards);
 
@@ -332,20 +382,39 @@ export default function PublicCardView() {
             const localCards = JSON.parse(savedCards);
 
             if (Array.isArray(localCards)) {
-              const requestedId = String(id || "").toLowerCase();
-
               const localCard = localCards.find((item) => {
-                const originalId = String(item.id || "").toLowerCase();
+                const originalId = normalizeSlug(item.id);
+                const savedSlug = normalizeSlug(
+                  item.publicSlug || item.public_slug,
+                );
                 const nameSlug = createNameSlug(
                   item.fullName || item.full_name,
                 );
 
-                return originalId === requestedId || nameSlug === requestedId;
+                return (
+                  originalId === requestedSlug ||
+                  (savedSlug && savedSlug === requestedSlug) ||
+                  nameSlug === requestedSlug
+                );
               });
 
               if (localCard) {
                 if (active) {
-                  setCard(localCard);
+                  if (
+                    localCard.status === "pending" ||
+                    localCard.status === "rejected"
+                  ) {
+                    setApprovalNotice({
+                      status: localCard.status,
+                      message:
+                        localCard.status === "rejected"
+                          ? "This digital card was not approved during review."
+                          : "This digital card is currently pending administrator approval.",
+                      card: localCard,
+                    });
+                  } else {
+                    setCard(localCard);
+                  }
                   setLoading(false);
                 }
                 return;
@@ -386,6 +455,7 @@ export default function PublicCardView() {
 
   const getNormalizedFields = (sourceCard) => {
     return {
+      publicSlug: sourceCard?.publicSlug || sourceCard?.public_slug || id || "",
       fullName: sourceCard?.fullName || sourceCard?.full_name || "",
       title: sourceCard?.title || "",
       department: sourceCard?.department || sourceCard?.dep || "",
@@ -400,7 +470,7 @@ export default function PublicCardView() {
   };
 
   const getFileBaseName = (fields) => {
-    const rawName = fields?.fullName || "business-card";
+    const rawName = fields?.fullName || fields?.publicSlug || "business-card";
     return (
       String(rawName)
         .trim()
@@ -411,14 +481,12 @@ export default function PublicCardView() {
   const createCardImage = async () => {
     const fields = getNormalizedFields(card);
 
-    // Sleek standard vertical card width (460px -> 920px at 2x)
     const width = 460;
     const scale = 2;
 
     const measureCanvas = document.createElement("canvas");
     const mCtx = measureCanvas.getContext("2d");
 
-    // Measure white name, designation, and department box height dynamically
     const nameBoxTop = 198;
     const nameMaxWidth = width - 116;
     const nameLineHeight = 32;
@@ -471,7 +539,6 @@ export default function PublicCardView() {
     const maroonBottomY = nameBoxTop + nameBoxHeight + 24;
     const detailsTopY = maroonBottomY + 26;
 
-    // Two-column layout measurement fitted to 460px card width
     const leftX = 24;
     const leftBadgeSize = 32;
     const leftGap = 8;
@@ -622,11 +689,9 @@ export default function PublicCardView() {
     roundedRect(ctx, 0, 0, width, height, 0);
     ctx.clip();
 
-    // Base card background
     ctx.fillStyle = "#FAF8F5";
     ctx.fillRect(0, 0, width, height);
 
-    // Top maroon brand block
     ctx.fillStyle = "#681F22";
     ctx.fillRect(0, 0, width, maroonBottomY);
 
@@ -653,7 +718,6 @@ export default function PublicCardView() {
     ctx.font = `700 18px ${CARD_FONT}`;
     ctx.fillText(COMPANY_NAME || "Aaryans Group of Companies", width / 2, 148);
 
-    // Top gold divider with small center diamond
     const topDividerY = 170;
     ctx.strokeStyle = "rgba(226, 186, 110, 0.65)";
     ctx.lineWidth = 1.6;
@@ -671,7 +735,6 @@ export default function PublicCardView() {
     ctx.fillRect(-3.5, -3.5, 7, 7);
     ctx.restore();
 
-    // White name, designation & department card
     ctx.shadowColor = "rgba(0,0,0,0.16)";
     ctx.shadowBlur = 16;
 
@@ -760,7 +823,6 @@ export default function PublicCardView() {
       );
     }
 
-    // LEFT COLUMN (3 ITEMS: EMAIL, PHONE, ADDRESS)
     let leftCursorY = detailsTopY;
     leftItems.forEach((item) => {
       roundedRect(ctx, leftX, leftCursorY, leftBadgeSize, leftBadgeSize, 8);
@@ -793,11 +855,9 @@ export default function PublicCardView() {
       leftCursorY += item.height + leftRowSpacing;
     });
 
-    // CENTER VERTICAL DIVIDER
     ctx.fillStyle = "#E6DDD2";
     ctx.fillRect(dividerX, detailsTopY - 4, 1.5, contentBlockHeight + 8);
 
-    // RIGHT COLUMN (3 ITEMS: BLOOD, EMERGENCY, WEBSITE)
     let rightCursorY = detailsTopY;
     rightItems.forEach((item) => {
       roundedRect(ctx, rightX, rightCursorY, rightBadgeSize, rightBadgeSize, 8);
@@ -832,7 +892,6 @@ export default function PublicCardView() {
       rightCursorY += item.height + rightRowSpacing;
     });
 
-    // Bottom horizontal rule with small gold diamond
     ctx.strokeStyle = "#DDD3C8";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -849,7 +908,6 @@ export default function PublicCardView() {
     ctx.fillRect(-3.5, -3.5, 7, 7);
     ctx.restore();
 
-    // Footer brand strip
     ctx.fillStyle = "#681F22";
     ctx.fillRect(0, height - footerH, width, footerH);
 
@@ -902,7 +960,7 @@ export default function PublicCardView() {
     const shareTitle = `${fields.fullName || "Business Card"} - Aaryans Group`;
     const deptSuffix = fields.department ? ` (${fields.department})` : "";
     const shareText = `${fields.fullName || "Business Card"}${deptSuffix}${fields.title ? ` - ${fields.title}` : ""}`;
-    const shareUrl = window.location.href;
+    const shareUrl = `${window.location.origin}/card/${encodeURIComponent(fields.publicSlug || id)}`;
 
     try {
       setBusyAction("share");
@@ -1034,6 +1092,95 @@ export default function PublicCardView() {
           <h1 className="text-xl font-bold text-[#321b1e]">
             Loading Business Card...
           </h1>
+        </div>
+      </div>
+    );
+  }
+
+  if (approvalNotice) {
+    const isRejected = approvalNotice.status === "rejected";
+    const info = approvalNotice.card;
+
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f7f0e5] px-4 py-8">
+        <div className="w-full max-w-xl overflow-hidden rounded-[32px] border border-[#E2BA6E]/45 bg-white shadow-xl">
+          <div className="bg-[#681F22] px-8 py-6 text-center">
+            <img
+              src={aaryansLogo}
+              alt={COMPANY_NAME || "Aaryans Group"}
+              className="mx-auto mb-3 h-12 w-auto object-contain"
+            />
+            <div className="inline-flex items-center rounded-full border border-[#E2BA6E]/50 bg-white/10 px-3.5 py-1 text-[11px] font-semibold tracking-[0.14em] text-[#E2BA6E] uppercase">
+              {isRejected ? "Review Status" : "Verification in Progress"}
+            </div>
+          </div>
+
+          <div className="px-8 py-8 text-center">
+            <h1 className="text-2xl font-bold text-[#321b1e]">
+              {isRejected
+                ? "Digital Card Not Approved"
+                : "Digital Card Pending Approval"}
+            </h1>
+
+            <p className="mt-3 text-sm leading-6 text-gray-600">
+              {info?.fullName ? (
+                <>
+                  The digital business card for{" "}
+                  <strong className="text-[#681F22]">{info.fullName}</strong>
+                  {info?.title ? ` (${info.title})` : ""} is{" "}
+                  {isRejected
+                    ? "currently marked as not approved after administrative review."
+                    : "submitted and awaiting final administrator verification before going live."}
+                </>
+              ) : (
+                approvalNotice.message
+              )}
+            </p>
+
+            {(info?.department || info?.venture) && (
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-[#681F22]">
+                {info.venture && (
+                  <span className="rounded-full bg-[#FAF8F4] px-3 py-1 ring-1 ring-[#E6DDD2]">
+                    {info.venture}
+                  </span>
+                )}
+                {info.department && (
+                  <span className="rounded-full bg-[#FAF8F4] px-3 py-1 ring-1 ring-[#E6DDD2]">
+                    {info.department}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="mt-6 rounded-2xl border border-[#E6DDD2] bg-[#FAF8F5] p-5 text-left text-sm text-gray-700">
+              <p className="font-semibold text-[#681F22]">What happens next</p>
+              <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-xs leading-5 text-gray-600 sm:text-sm">
+                {isRejected ? (
+                  <>
+                    <li>
+                      Please contact your HR or reporting administrator to
+                      confirm your submitted card details.
+                    </li>
+                    <li>
+                      Once updated and approved, this same link will activate
+                      automatically.
+                    </li>
+                  </>
+                ) : (
+                  <>
+                    <li>
+                      Once approved by an administrator, this link activates
+                      automatically—no new link is needed.
+                    </li>
+                    <li>
+                      A confirmation email with your live card details and QR
+                      code will be sent to your registered inbox.
+                    </li>
+                  </>
+                )}
+              </ul>
+            </div>
+          </div>
         </div>
       </div>
     );

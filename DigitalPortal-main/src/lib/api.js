@@ -103,6 +103,19 @@ export async function updateCardStatusApi(id, status) {
   return data;
 }
 
+export async function resendCardEmailApi(id) {
+  const res = await fetch(
+    `${API_URL}/api/cards/${encodeURIComponent(id)}/resend-email`,
+    {
+      method: "POST",
+      headers: getAuthHeaders(),
+    },
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || "Failed to resend email");
+  return data;
+}
+
 export async function deleteCardApi(id) {
   const res = await fetch(`${API_URL}/api/cards/${id}`, {
     method: "DELETE",
@@ -125,9 +138,19 @@ export async function submitPublicCard(card) {
 }
 
 export async function fetchPublicCard(slugOrId) {
-  const res = await fetch(`${API_URL}/api/public/cards/${slugOrId}`);
-  if (!res.ok) return null;
-  return await res.json();
+  const res = await fetch(
+    `${API_URL}/api/public/cards/${encodeURIComponent(slugOrId)}`,
+  );
+  const data = await res.json().catch(() => ({}));
+
+  if (!res.ok) {
+    const err = new Error(data.message || "Failed to fetch public card");
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+
+  return data;
 }
 
 /* =========================================================
