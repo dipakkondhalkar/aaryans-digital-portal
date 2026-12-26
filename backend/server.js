@@ -4,7 +4,6 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
-import nodemailer from "nodemailer";
 import * as OTPAuth from "otpauth";
 import { pool, initializeDatabase } from "./db.js";
 import { requireAdmin } from "./middleware/auth.js";
@@ -49,18 +48,70 @@ app.use(
 );
 app.use(express.json({ limit: "2mb" }));
 
-const mailTransporter =
-  process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
-    ? nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 465),
-        secure: process.env.SMTP_SECURE !== "false",
-        auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS,
-        },
-      })
-    : null;
+async function sendRecoveryOtpEmail({ toEmail, code, expiresMinutes = 10 }) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) {
+    throw new Error("RESEND_API_KEY is not configured.");
+  }
+
+  const from = process.env.RESEND_FROM || "onboarding@resend.dev";
+
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to: [toEmail],
+      subject: "Aaryans Group Admin Recovery OTP",
+      html: `<p>Your recovery OTP is <strong>${code}</strong>. It expires in ${expiresMinutes} minutes.</p>`,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Resend API error (${res.status}): ${errText}`);
+  }
+
+  return res.json();
+}
+
+async function sendCardEmailBrevo({ toEmail, toName, subject, htmlContent }) {
+  const apiKey = process.env.BREVO_API_KEY;
+  if (!apiKey) {
+    throw new Error("BREVO_API_KEY is not configured.");
+  }
+
+  const senderEmail =
+    process.env.BREVO_SENDER_EMAIL || "kondhalkardipak22@gmail.com";
+  const senderName = process.env.BREVO_SENDER_NAME || "Aaryans Group";
+
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "api-key": apiKey,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      sender: { name: senderName, email: senderEmail },
+      to: [{ email: toEmail, name: toName || "" }],
+      subject,
+      htmlContent,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Brevo API error (${res.status}): ${errText}`);
+  }
+
+  return res.json();
+}
 
 function buildTotpInstance(username, base32Secret) {
   return new OTPAuth.TOTP({
