@@ -340,7 +340,7 @@ export async function sendEmployeeVerificationPendingEmail({
 
 /**
  * Sent only after approval (or resend of an approved card).
- * Includes the direct card link, QR code, attachment, and /otherInformation/<token> link.
+ * Includes the direct card link, inline CID QR code, attachment, and /otherInformation/<token> link.
  */
 export async function sendEmployeeCardEmail({
   to,
@@ -377,8 +377,7 @@ export async function sendEmployeeCardEmail({
     "-",
   );
   const qrFileName = `${safeFileSlug}-qr.png`;
-  const qrImgSrc =
-    qrDownloadUrl || `data:image/png;base64,${qrBuffer.toString("base64")}`;
+  const qrCid = `qr-${safeFileSlug}@aaryans`;
 
   const downloadButtonHtml = qrDownloadUrl
     ? `<a
@@ -426,7 +425,7 @@ export async function sendEmployeeCardEmail({
           <td align="center">
             <div style="display: inline-block; padding: 10px; border-radius: 12px; background: #F7EFE8; border: 1px solid rgba(74, 37, 17, 0.3);">
               <img
-                src="${qrImgSrc}"
+                src="cid:${qrCid}"
                 alt="Digital Card QR Code"
                 width="212"
                 height="212"
@@ -454,6 +453,7 @@ export async function sendEmployeeCardEmail({
       {
         name: qrFileName,
         content: qrBuffer.toString("base64"),
+        contentId: qrCid,
       },
     ],
   });
