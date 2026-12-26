@@ -173,35 +173,40 @@ export async function generateBrandedQrPng(cardUrl, size = 512) {
     return rawQr;
   }
 
-  const logoWidth = Math.round(size * 0.17);
-  const logoHeight = Math.round(logoWidth * (22 / 36));
-  const padX = Math.round(size * 0.02);
-  const padY = Math.round(size * 0.016);
+  try {
+    const logoWidth = Math.round(size * 0.17);
+    const logoHeight = Math.round(logoWidth * (22 / 36));
+    const padX = Math.round(size * 0.02);
+    const padY = Math.round(size * 0.016);
 
-  const logoPng = await sharp(LOGO_PATH)
-    .resize(logoWidth, logoHeight, {
-      fit: "contain",
-      background: { r: 255, g: 255, b: 255, alpha: 0 },
+    const logoPng = await sharp(LOGO_PATH)
+      .resize(logoWidth, logoHeight, {
+        fit: "contain",
+        background: { r: 255, g: 255, b: 255, alpha: 0 },
+      })
+      .png()
+      .toBuffer();
+
+    const badgePng = await sharp({
+      create: {
+        width: logoWidth + padX * 2,
+        height: logoHeight + padY * 2,
+        channels: 4,
+        background: { r: 255, g: 255, b: 255, alpha: 1 },
+      },
     })
-    .png()
-    .toBuffer();
+      .composite([{ input: logoPng, left: padX, top: padY }])
+      .png()
+      .toBuffer();
 
-  const badgePng = await sharp({
-    create: {
-      width: logoWidth + padX * 2,
-      height: logoHeight + padY * 2,
-      channels: 4,
-      background: { r: 255, g: 255, b: 255, alpha: 1 },
-    },
-  })
-    .composite([{ input: logoPng, left: padX, top: padY }])
-    .png()
-    .toBuffer();
-
-  return sharp(rawQr)
-    .composite([{ input: badgePng, gravity: "center" }])
-    .png()
-    .toBuffer();
+    return await sharp(rawQr)
+      .composite([{ input: badgePng, gravity: "center" }])
+      .png()
+      .toBuffer();
+  } catch (err) {
+    console.warn("QR_LOGO_COMPOSITE_FALLBACK:", err?.message || err);
+    return rawQr;
+  }
 }
 
 /**
@@ -340,7 +345,7 @@ export async function sendEmployeeVerificationPendingEmail({
 
 /**
  * Sent only after approval (or resend of an approved card).
- * Includes the direct card link, inline CID QR code, attachment, and /otherInformation/<token> link.
+ * Order: Card Link -> Additional Information Form -> Download link (PNG attached).
  */
 export async function sendEmployeeCardEmail({
   to,
@@ -357,6 +362,7 @@ export async function sendEmployeeCardEmail({
   const resolvedOtherInfoUrl =
     String(otherInfoUrl || "").trim() || buildOtherInfoUrl(resolvedCardId);
   const qrBuffer = await generateBrandedQrPng(cardUrl, 512);
+  console.log("QR_BUFFER_CHECK:", { bytes: qrBuffer?.length || 0, cardSlug });
 
   const apiBase = firstOrigin(
     process.env.API_PUBLIC_URL,
@@ -368,8 +374,7 @@ export async function sendEmployeeCardEmail({
 
   const safeName = String(employeeName || "Team Member").trim();
   const safeMessage =
-    thankYouMessage ||
-    "Thank you for submitting your details for your digital card.";
+    thankYouMessage || "Here is your digital business card link and QR code.";
   const escapedName = escapeHtml(safeName);
   const escapedMessage = escapeHtml(safeMessage);
   const safeFileSlug = String(cardSlug || "card").replace(
@@ -377,26 +382,20 @@ export async function sendEmployeeCardEmail({
     "-",
   );
   const qrFileName = `${safeFileSlug}-qr.png`;
-  const qrCid = `qr-${safeFileSlug}@aaryans`;
-
-  const downloadButtonHtml = qrDownloadUrl
-    ? `<a
-        href="${qrDownloadUrl}"
-        target="_blank"
-        rel="noopener noreferrer"
-        style="display: inline-block; padding: 12px 28px; background-color: #4A2511; color: #E2BA6E; text-decoration: none; border-radius: 8px; font-weight: 700; font-size: 14px;"
-      >Download</a>`
-    : `<span style="display: inline-block; padding: 12px 28px; background-color: #4A2511; color: #E2BA6E; border-radius: 8px; font-weight: 700; font-size: 14px;">Download</span>`;
 
   const otherInfoLineText = resolvedOtherInfoUrl
     ? `Additional Information Form: ${resolvedOtherInfoUrl}`
     : "";
   const otherInfoLineHtml = resolvedOtherInfoUrl
-    ? `<p style="margin: 0 0 20px;">
-        <strong>Additional Information Form:</strong>
-        <a href="${resolvedOtherInfoUrl}" target="_blank" rel="noopener noreferrer" style="color: #4A2511; word-break: break-all;">${resolvedOtherInfoUrl}</a>
-      </p>`
+    ? `<p>Additional Information Form: <a href="${resolvedOtherInfoUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(resolvedOtherInfoUrl)}</a></p>`
     : "";
+
+  const downloadLineText = qrDownloadUrl
+    ? `Download QR Code: ${qrDownloadUrl}`
+    : `Attachment: ${qrFileName}`;
+  const downloadLineHtml = qrDownloadUrl
+    ? `<p><a href="${qrDownloadUrl}" target="_blank" rel="noopener noreferrer">Download QR Code</a></p>`
+    : `<p>Attachment: ${escapeHtml(qrFileName)}</p>`;
 
   const textContent = [
     `Hello ${safeName},`,
@@ -405,43 +404,20 @@ export async function sendEmployeeCardEmail({
     "",
     `Card Link: ${cardUrl}`,
     otherInfoLineText,
-    qrDownloadUrl ? `Download QR: ${qrDownloadUrl}` : "",
+    downloadLineText,
   ]
     .filter(Boolean)
     .join("\n");
 
-  const htmlContent = `
-    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #2B1509; max-width: 520px; margin: 0 auto; padding: 24px; background: #FAF7F4; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 12px;">
-      <h2 style="margin: 0 0 12px; color: #2B1509; font-size: 22px;">Hello ${escapedName},</h2>
-      <p style="margin: 0 0 16px;">${escapedMessage}</p>
-      <p style="margin: 0 0 10px;">
-        <strong>Card Link:</strong>
-        <a href="${cardUrl}" target="_blank" rel="noopener noreferrer" style="color: #4A2511; word-break: break-all;">${cardUrl}</a>
-      </p>
-      ${otherInfoLineHtml}
-
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 16px 0 0;">
-        <tr>
-          <td align="center">
-            <div style="display: inline-block; padding: 10px; border-radius: 12px; background: #F7EFE8; border: 1px solid rgba(74, 37, 17, 0.3);">
-              <img
-                src="cid:${qrCid}"
-                alt="Digital Card QR Code"
-                width="212"
-                height="212"
-                style="display: block; margin: 0 auto; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 8px; padding: 6px; background: #ffffff;"
-              />
-            </div>
-          </td>
-        </tr>
-        <tr>
-          <td align="center" style="padding-top: 16px;">
-            ${downloadButtonHtml}
-          </td>
-        </tr>
-      </table>
-    </div>
-  `;
+  const htmlContent = [
+    `<p>Hello ${escapedName},</p>`,
+    `<p>${escapedMessage}</p>`,
+    `<p>Card Link: <a href="${cardUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(cardUrl)}</a></p>`,
+    otherInfoLineHtml,
+    downloadLineHtml,
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return sendBrevoEmail({
     toEmail: to,
@@ -453,7 +429,6 @@ export async function sendEmployeeCardEmail({
       {
         name: qrFileName,
         content: qrBuffer.toString("base64"),
-        contentId: qrCid,
       },
     ],
   });
