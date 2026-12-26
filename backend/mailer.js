@@ -2,7 +2,6 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
-import nodemailer from "nodemailer";
 import QRCode from "qrcode";
 import sharp from "sharp";
 
@@ -31,25 +30,6 @@ export function createOtherInfoToken(cardId) {
   return `${payload}.${sig}`;
 }
 
-function createTransporter() {
-  const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS } =
-    process.env;
-
-  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) {
-    throw new Error("SMTP email settings are not configured.");
-  }
-
-  return nodemailer.createTransport({
-    host: SMTP_HOST,
-    port: Number(SMTP_PORT || 587),
-    secure: String(SMTP_SECURE).toLowerCase() === "true",
-    auth: {
-      user: SMTP_USER,
-      pass: SMTP_PASS,
-    },
-  });
-}
-
 function firstOrigin(rawValue, fallback = "") {
   return String(rawValue || fallback)
     .split(",")[0]
@@ -64,6 +44,60 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function getBrevoSender() {
+  const email = String(
+    process.env.BREVO_SENDER_EMAIL ||
+      process.env.MAIL_FROM_EMAIL ||
+      "kondhalkardipak22@gmail.com",
+  ).trim();
+  const name = String(process.env.BREVO_SENDER_NAME || "Aaryans Group").trim();
+  return { name, email };
+}
+
+async function sendBrevoEmail({
+  toEmail,
+  toName = "",
+  subject,
+  textContent,
+  htmlContent,
+}) {
+  const apiKey = String(process.env.BREVO_API_KEY || "").trim();
+  if (!apiKey) {
+    throw new Error("BREVO_API_KEY is not configured.");
+  }
+
+  const cleanTo = String(toEmail || "").trim();
+  if (!cleanTo) {
+    throw new Error("Recipient email address is required.");
+  }
+
+  const sender = getBrevoSender();
+
+  const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "api-key": apiKey,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      sender,
+      to: [{ email: cleanTo, name: String(toName || "").trim() || undefined }],
+      subject,
+      textContent,
+      htmlContent,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Brevo API error (${res.status}): ${errText}`);
+  }
+
+  return res.json();
 }
 
 export function buildCardSlug(cardOrSlug) {
@@ -158,8 +192,8 @@ export async function generateBrandedQrPng(cardUrl, size = 512) {
 }
 
 /**
-- Sent right after an external employee submits the form (status === "pending").
-- Intentionally omits the card link and QR code.
+ * Sent right after an external employee submits the form (status === "pending").
+ * Intentionally omits the card link and QR code.
  */
 export async function sendEmployeeVerificationPendingEmail({
   to,
@@ -167,156 +201,133 @@ export async function sendEmployeeVerificationPendingEmail({
   designation = "-",
   companyOrDivision = "-",
 }) {
-  const transporter = createTransporter();
   const safeName = String(employeeName || "Team Member").trim();
   const safeDesignation = String(designation || "-").trim() || "-";
   const safeCompany = String(companyOrDivision || "-").trim() || "-";
-  const fromAddress =
-    process.env.MAIL_FROM || `Aaryans Group <${process.env.SMTP_USER}>`;
 
   const escapedName = escapeHtml(safeName);
   const escapedDesignation = escapeHtml(safeDesignation);
   const escapedCompany = escapeHtml(safeCompany);
 
-  const hasLogo = fs.existsSync(LOGO_PATH);
-  const footerLogoHtml = hasLogo
-    ? `
-      <div style="margin-top: 18px; text-align: center;">
-        <img
-          src="cid:company-logo-footer"
-          alt="Aaryans Group of Companies"
-          style="max-height: 54px; width: auto; display: inline-block;"
-        />
-      </div>
-    `
-    : "";
+  const textContent = [
+    "AARYANS GROUP OF COMPANIES",
+    "",
+    "Digital Card – Verification Pending",
+    `Dear ${safeName},`,
+    "",
+    "We are pleased to inform you that your digital card has been successfully submitted for verification. Your card is currently awaiting final approval from the administrator. Once the verification process is completed, your digital card will automatically become active and ready to share.",
+    "",
+    "EMPLOYEE DETAILS",
+    `Employee Name: ${safeName}`,
+    `Designation: ${safeDesignation}`,
+    `Company / Division: ${safeCompany}`,
+    "Application Status: Pending Approval",
+    "Verification Status: In Progress",
+    "",
+    "WHAT HAPPENS NEXT?",
+    "1. Administrator Verification: Your submitted details will be reviewed by the administrator.",
+    "2. Automatic Activation: Once approved, your digital card will become live automatically.",
+    "3. Confirmation Email: You will receive an email containing your active digital card link and QR code.",
+    "4. Ready to Share: You can then share your digital identity with clients, colleagues and business contacts.",
+    "",
+    "Important: There is no need to submit another application or create a new link. Your existing digital card link will become active after approval.",
+    "",
+    "Thank you for being a part of Aaryans Group of Companies.",
+    "Best Regards,",
+    "HR & Administration Department",
+    "Aaryans Group of Companies",
+    "This is an automated notification. Please do not reply directly to this email.",
+    "",
+    "© 2026 Aaryans Group of Companies. All Rights Reserved.",
+  ].join("\n");
 
-  return transporter.sendMail({
-    from: fromAddress,
-    to,
+  const htmlContent = `
+    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #2B1509; max-width: 600px; margin: 0 auto; background: #FAF7F4; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 12px; overflow: hidden;">
+      <div style="background: #2B1509; color: #E2BA6E; padding: 20px 24px;">
+        <div style="font-size: 18px; font-weight: 700; letter-spacing: 0.4px;">AARYANS GROUP OF COMPANIES</div>
+      </div>
+
+      <div style="padding: 24px;">
+        <h2 style="margin: 0 0 12px; color: #5B1B20; font-size: 20px;">Digital Card – Verification Pending</h2>
+        <p style="margin: 0 0 12px;">Dear ${escapedName},</p>
+        <p style="margin: 0 0 18px;">
+          We are pleased to inform you that your digital card has been successfully submitted for verification.
+          Your card is currently awaiting final approval from the administrator. Once the verification process is completed,
+          your digital card will automatically become active and ready to share.
+        </p>
+
+        <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.6px; color: #4A2511; margin-bottom: 8px;">EMPLOYEE DETAILS</div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse: collapse; background: #FFFFFF; border: 1px solid rgba(74, 37, 17, 0.2); margin-bottom: 20px; font-size: 14px;">
+          <tr>
+            <th align="left" style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15); background: #F7EFE8;">Field</th>
+            <th align="left" style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15); background: #F7EFE8;">Details</th>
+          </tr>
+          <tr>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Employee Name</td>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">${escapedName}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Designation</td>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">${escapedDesignation}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Company / Division</td>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">${escapedCompany}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Application Status</td>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Pending Approval</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Verification Status</td>
+            <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">In Progress</td>
+          </tr>
+        </table>
+
+        <div style="font-size: 13px; font-weight: 700; color: #2B1509; margin-bottom: 6px;">WHAT HAPPENS NEXT?</div>
+        <ol style="margin: 0 0 16px; padding-left: 20px; font-size: 14px;">
+          <li><strong>Administrator Verification:</strong> Your submitted details will be reviewed by the administrator.</li>
+          <li><strong>Automatic Activation:</strong> Once approved, your digital card will become live automatically.</li>
+          <li><strong>Confirmation Email:</strong> You will receive an email containing your active digital card link and QR code.</li>
+          <li><strong>Ready to Share:</strong> You can then share your digital identity with clients, colleagues and business contacts.</li>
+        </ol>
+
+        <p style="margin: 0 0 18px; font-size: 13px; color: #4A2511;">
+          <strong>Important:</strong> There is no need to submit another application or create a new link. Your existing digital card link will become active after approval.
+        </p>
+
+        <p style="margin: 0 0 14px; font-size: 13px;">
+          Thank you for being a part of Aaryans Group of Companies.<br />
+          <strong>Best Regards,</strong><br />
+          HR &amp; Administration Department<br />
+          Aaryans Group of Companies<br />
+          Corporate Digital Identity Management Team
+        </p>
+
+        <hr style="border: 0; border-top: 1px solid rgba(74, 37, 17, 0.15); margin: 16px 0;" />
+        <p style="margin: 0 0 6px; font-size: 11px; color: #6B7280;">
+          This is an automated notification. Please do not reply directly to this email.
+        </p>
+        <p style="margin: 0; font-size: 11px; color: #6B7280;">
+          © 2026 Aaryans Group of Companies. All Rights Reserved.<br />
+          Professional Identity. Corporate Excellence. Trusted Connections.
+        </p>
+      </div>
+    </div>
+  `;
+
+  return sendBrevoEmail({
+    toEmail: to,
+    toName: safeName,
     subject: "Digital Card – Verification Pending",
-    text: [
-      "AARYANS GROUP OF COMPANIES",
-      "",
-      "Digital Card – Verification Pending",
-      `Dear ${safeName},`,
-      "",
-      "We are pleased to inform you that your digital card has been successfully submitted for verification. Your card is currently awaiting final approval from the administrator. Once the verification process is completed, your digital card will automatically become active and ready to share.",
-      "",
-      "EMPLOYEE DETAILS",
-      `Employee Name: ${safeName}`,
-      `Designation: ${safeDesignation}`,
-      `Company / Division: ${safeCompany}`,
-      "Application Status: Pending Approval",
-      "Verification Status: In Progress",
-      "",
-      "WHAT HAPPENS NEXT?",
-      "1. Administrator Verification: Your submitted details will be reviewed by the administrator.",
-      "2. Automatic Activation: Once approved, your digital card will become live automatically.",
-      "3. Confirmation Email: You will receive an email containing your active digital card link and QR code.",
-      "4. Ready to Share: You can then share your digital identity with clients, colleagues and business contacts.",
-      "",
-      "Important: There is no need to submit another application or create a new link. Your existing digital card link will become active after approval.",
-      "",
-      "Thank you for being a part of Aaryans Group of Companies.",
-      "Best Regards,",
-      "HR & Administration Department",
-      "Aaryans Group of Companies",
-      "This is an automated notification. Please do not reply directly to this email.",
-      "",
-      "© 2026 Aaryans Group of Companies. All Rights Reserved.",
-    ].join("\n"),
-    html: `
-      <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #2B1509; max-width: 600px; margin: 0 auto; background: #FAF7F4; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 12px; overflow: hidden;">
-        <div style="background: #2B1509; color: #E2BA6E; padding: 20px 24px;">
-          <div style="font-size: 18px; font-weight: 700; letter-spacing: 0.4px;">AARYANS GROUP OF COMPANIES</div>
-        </div>
-
-        <div style="padding: 24px;">
-          <h2 style="margin: 0 0 12px; color: #5B1B20; font-size: 20px;">Digital Card – Verification Pending</h2>
-          <p style="margin: 0 0 12px;">Dear ${escapedName},</p>
-          <p style="margin: 0 0 18px;">
-            We are pleased to inform you that your digital card has been successfully submitted for verification.
-            Your card is currently awaiting final approval from the administrator. Once the verification process is completed,
-            your digital card will automatically become active and ready to share.
-          </p>
-
-          <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.6px; color: #4A2511; margin-bottom: 8px;">EMPLOYEE DETAILS</div>
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse: collapse; background: #FFFFFF; border: 1px solid rgba(74, 37, 17, 0.2); margin-bottom: 20px; font-size: 14px;">
-            <tr>
-              <th align="left" style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15); background: #F7EFE8;">Field</th>
-              <th align="left" style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15); background: #F7EFE8;">Details</th>
-            </tr>
-            <tr>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Employee Name</td>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">${escapedName}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Designation</td>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">${escapedDesignation}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Company / Division</td>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">${escapedCompany}</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Application Status</td>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Pending Approval</td>
-            </tr>
-            <tr>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">Verification Status</td>
-              <td style="padding: 8px 12px; border: 1px solid rgba(74, 37, 17, 0.15);">In Progress</td>
-            </tr>
-          </table>
-
-          <div style="font-size: 13px; font-weight: 700; color: #2B1509; margin-bottom: 6px;">WHAT HAPPENS NEXT?</div>
-          <ol style="margin: 0 0 16px; padding-left: 20px; font-size: 14px;">
-            <li><strong>Administrator Verification:</strong> Your submitted details will be reviewed by the administrator.</li>
-            <li><strong>Automatic Activation:</strong> Once approved, your digital card will become live automatically.</li>
-            <li><strong>Confirmation Email:</strong> You will receive an email containing your active digital card link and QR code.</li>
-            <li><strong>Ready to Share:</strong> You can then share your digital identity with clients, colleagues and business contacts.</li>
-          </ol>
-
-          <p style="margin: 0 0 18px; font-size: 13px; color: #4A2511;">
-            <strong>Important:</strong> There is no need to submit another application or create a new link. Your existing digital card link will become active after approval.
-          </p>
-
-          <p style="margin: 0 0 14px; font-size: 13px;">
-            Thank you for being a part of Aaryans Group of Companies.<br />
-            <strong>Best Regards,</strong><br />
-            HR &amp; Administration Department<br />
-            Aaryans Group of Companies<br />
-            Corporate Digital Identity Management Team
-          </p>
-
-          <hr style="border: 0; border-top: 1px solid rgba(74, 37, 17, 0.15); margin: 16px 0;" />
-          <p style="margin: 0 0 6px; font-size: 11px; color: #6B7280;">
-            This is an automated notification. Please do not reply directly to this email.
-          </p>
-          <p style="margin: 0; font-size: 11px; color: #6B7280;">
-            © 2026 Aaryans Group of Companies. All Rights Reserved.<br />
-            Professional Identity. Corporate Excellence. Trusted Connections.
-          </p>
-          ${footerLogoHtml}
-        </div>
-      </div>
-    `,
-    attachments: hasLogo
-      ? [
-          {
-            filename: "company-logo.png",
-            path: LOGO_PATH,
-            cid: "company-logo-footer",
-            contentDisposition: "inline",
-          },
-        ]
-      : [],
+    textContent,
+    htmlContent,
   });
 }
 
 /**
-- Sent only after approval (or resend of an approved card).
-- Includes the direct card link, inline QR code, and /otherInformation/<token> link.
+ * Sent only after approval (or resend of an approved card).
+ * Includes the direct card link, inline QR code, and /otherInformation/<token> link.
  */
 export async function sendEmployeeCardEmail({
   to,
@@ -326,7 +337,6 @@ export async function sendEmployeeCardEmail({
   otherInfoUrl = "",
   thankYouMessage,
 }) {
-  const transporter = createTransporter();
   const cardSlug = buildCardSlug(cardSlugOrId);
   const cardUrl = buildCardUrl(cardSlug);
   const resolvedCardId =
@@ -334,6 +344,7 @@ export async function sendEmployeeCardEmail({
   const resolvedOtherInfoUrl =
     String(otherInfoUrl || "").trim() || buildOtherInfoUrl(resolvedCardId);
   const qrBuffer = await generateBrandedQrPng(cardUrl, 512);
+  const qrDataUri = `data:image/png;base64,${qrBuffer.toString("base64")}`;
 
   const apiBase = firstOrigin(
     process.env.API_PUBLIC_URL,
@@ -343,19 +354,12 @@ export async function sendEmployeeCardEmail({
     ? `${apiBase}/api/public/cards/${encodeURIComponent(cardSlug)}/qr.png`
     : "";
 
-  const safeName = employeeName || "Team Member";
+  const safeName = String(employeeName || "Team Member").trim();
   const safeMessage =
     thankYouMessage ||
     "Thank you for submitting your details for your digital card.";
   const escapedName = escapeHtml(safeName);
   const escapedMessage = escapeHtml(safeMessage);
-  const fromAddress =
-    process.env.MAIL_FROM || `Aaryans Group <${process.env.SMTP_USER}>`;
-  const safeFileSlug = String(cardSlug || "card").replace(
-    /[^a-zA-Z0-9_-]+/g,
-    "-",
-  );
-  const qrFileName = `${safeFileSlug}-qr.png`;
 
   const downloadButtonHtml = qrDownloadUrl
     ? `<a
@@ -376,61 +380,56 @@ export async function sendEmployeeCardEmail({
       </p>`
     : "";
 
-  return transporter.sendMail({
-    from: fromAddress,
-    to,
-    subject: `Your Digital Card & QR Code - ${safeName}`,
-    text: [
-      `Hello ${safeName},`,
-      "",
-      safeMessage,
-      "",
-      `Card Link: ${cardUrl}`,
-      otherInfoLineText,
-      qrDownloadUrl ? `Download QR: ${qrDownloadUrl}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    html: `
-      <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #2B1509; max-width: 520px; margin: 0 auto; padding: 24px; background: #FAF7F4; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 12px;">
-        <h2 style="margin: 0 0 12px; color: #2B1509; font-size: 22px;">Hello ${escapedName},</h2>
-        <p style="margin: 0 0 16px;">${escapedMessage}</p>
-        <p style="margin: 0 0 10px;">
-          <strong>Card Link:</strong>
-          <a href="${cardUrl}" target="_blank" rel="noopener noreferrer" style="color: #4A2511; word-break: break-all;">${cardUrl}</a>
-        </p>
-        ${otherInfoLineHtml}
+  const textContent = [
+    `Hello ${safeName},`,
+    "",
+    safeMessage,
+    "",
+    `Card Link: ${cardUrl}`,
+    otherInfoLineText,
+    qrDownloadUrl ? `Download QR: ${qrDownloadUrl}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 16px 0 0;">
-          <tr>
-            <td align="center">
-              <div style="display: inline-block; padding: 10px; border-radius: 12px; background: #F7EFE8; border: 1px solid rgba(74, 37, 17, 0.3);">
-                <img
-                  src="cid:card-qr-inline"
-                  alt="Digital Card QR Code"
-                  width="212"
-                  height="212"
-                  style="display: block; margin: 0 auto; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 8px; padding: 6px; background: #ffffff;"
-                />
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <td align="center" style="padding-top: 16px;">
-              ${downloadButtonHtml}
-            </td>
-          </tr>
-        </table>
-      </div>
-    `,
-    attachments: [
-      {
-        filename: qrFileName,
-        content: qrBuffer,
-        contentType: "image/png",
-        cid: "card-qr-inline",
-        contentDisposition: "inline",
-      },
-    ],
+  const htmlContent = `
+    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #2B1509; max-width: 520px; margin: 0 auto; padding: 24px; background: #FAF7F4; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 12px;">
+      <h2 style="margin: 0 0 12px; color: #2B1509; font-size: 22px;">Hello ${escapedName},</h2>
+      <p style="margin: 0 0 16px;">${escapedMessage}</p>
+      <p style="margin: 0 0 10px;">
+        <strong>Card Link:</strong>
+        <a href="${cardUrl}" target="_blank" rel="noopener noreferrer" style="color: #4A2511; word-break: break-all;">${cardUrl}</a>
+      </p>
+      ${otherInfoLineHtml}
+
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 16px 0 0;">
+        <tr>
+          <td align="center">
+            <div style="display: inline-block; padding: 10px; border-radius: 12px; background: #F7EFE8; border: 1px solid rgba(74, 37, 17, 0.3);">
+              <img
+                src="${qrDataUri}"
+                alt="Digital Card QR Code"
+                width="212"
+                height="212"
+                style="display: block; margin: 0 auto; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 8px; padding: 6px; background: #ffffff;"
+              />
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td align="center" style="padding-top: 16px;">
+            ${downloadButtonHtml}
+          </td>
+        </tr>
+      </table>
+    </div>
+  `;
+
+  return sendBrevoEmail({
+    toEmail: to,
+    toName: safeName,
+    subject: `Your Digital Card & QR Code - ${safeName}`,
+    textContent,
+    htmlContent,
   });
 }

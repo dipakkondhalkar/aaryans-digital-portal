@@ -48,35 +48,35 @@ app.use(
 );
 app.use(express.json({ limit: "2mb" }));
 
-async function sendRecoveryOtpEmail({ toEmail, code, expiresMinutes = 10 }) {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
-    throw new Error("RESEND_API_KEY is not configured.");
+async function sendRecoveryOtpEmail(recipient, code) {
+  const subject = "Admin Login Recovery OTP";
+  const text = `Your 6-digit admin recovery code is ${code}. It expires in 10 minutes.`;
+  const html = `<p>Your 6-digit admin recovery code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`;
+
+  if (!process.env.RESEND_API_KEY) {
+    throw new Error("Email recovery is not configured on the server.");
   }
 
-  const from = process.env.RESEND_FROM || "onboarding@resend.dev";
-
-  const res = await fetch("https://api.resend.com/emails", {
+  const mailRes = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
+      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
     },
     body: JSON.stringify({
-      from,
-      to: [toEmail],
-      subject: "Aaryans Group Admin Recovery OTP",
-      html: `<p>Your recovery OTP is <strong>${code}</strong>. It expires in ${expiresMinutes} minutes.</p>`,
+      from: process.env.RESEND_FROM || "onboarding@resend.dev",
+      to: [recipient],
+      subject,
+      text,
+      html,
     }),
     signal: AbortSignal.timeout(10000),
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Resend API error (${res.status}): ${errText}`);
+  if (!mailRes.ok) {
+    const errBody = await mailRes.text();
+    throw new Error(`Resend API error (${mailRes.status}): ${errBody}`);
   }
-
-  return res.json();
 }
 
 async function sendCardEmailBrevo({ toEmail, toName, subject, htmlContent }) {
@@ -166,48 +166,6 @@ function verifyOtherInfoToken(token) {
   } catch {
     return null;
   }
-}
-
-async function sendRecoveryOtpEmail(recipient, code) {
-  const subject = "Admin Login Recovery OTP";
-  const text = `Your 6-digit admin recovery code is ${code}. It expires in 10 minutes.`;
-  const html = `<p>Your 6-digit admin recovery code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`;
-
-  if (process.env.RESEND_API_KEY) {
-    const mailRes = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-      },
-      body: JSON.stringify({
-        from: process.env.RESEND_FROM || "onboarding@resend.dev",
-        to: [recipient],
-        subject,
-        text,
-        html,
-      }),
-    });
-
-    if (!mailRes.ok) {
-      const errBody = await mailRes.text();
-      throw new Error(`Resend API error (${mailRes.status}): ${errBody}`);
-    }
-    return;
-  }
-
-  if (mailTransporter) {
-    await mailTransporter.sendMail({
-      from: `"Aaryans Admin Recovery" <${process.env.SMTP_USER}>`,
-      to: recipient,
-      subject,
-      text,
-      html,
-    });
-    return;
-  }
-
-  throw new Error("Email recovery is not configured on the server.");
 }
 
 async function ensureVenturesSchema() {
@@ -486,7 +444,6 @@ async function findCardByOtherInfoCode(code) {
     return { card: rows[0] || null, usedToken: true };
   }
 
-  // Temporary fallback for legacy raw-ID / slug links; remove after rollout.
   const [directRows] = await pool.query(
     "SELECT * FROM business_cards WHERE id = ? OR LOWER(public_slug) = LOWER(?) LIMIT 1",
     [raw, raw],
@@ -633,6 +590,7 @@ app.post("/api/admin/login", async (req, res) => {
     return res.status(500).json({ message: "Server error during login." });
   }
 });
+
 /* =========================================================
 1B-1. SEND 6-DIGIT EMAIL RECOVERY OTP (FOR LOST PHONE / 2FA)
    ========================================================= */
@@ -699,6 +657,7 @@ app.post("/api/admin/send-recovery-otp", async (req, res) => {
       .json({ message: "Failed to send recovery OTP email." });
   }
 });
+
 /* =========================================================
 1B-2. ADMIN LOGIN — STEP 2 (VERIFY AUTH OTP OR EMAIL RECOVERY OTP)
    ========================================================= */
