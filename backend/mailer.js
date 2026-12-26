@@ -62,11 +62,19 @@ async function sendBrevoEmail({
   subject,
   textContent,
   htmlContent,
+  attachments = undefined,
 }) {
   const apiKey = String(process.env.BREVO_API_KEY || "").trim();
   if (!apiKey) {
     throw new Error("BREVO_API_KEY is not configured.");
   }
+
+  console.log("BREVO_KEY_CHECK:", {
+    present: true,
+    len: apiKey.length,
+    prefix: apiKey.slice(0, 8),
+    suffix: apiKey.slice(-4),
+  });
 
   const cleanTo = String(toEmail || "").trim();
   if (!cleanTo) {
@@ -74,6 +82,17 @@ async function sendBrevoEmail({
   }
 
   const sender = getBrevoSender();
+  const payload = {
+    sender,
+    to: [{ email: cleanTo, name: String(toName || "").trim() || undefined }],
+    subject,
+    textContent,
+    htmlContent,
+  };
+
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    payload.attachment = attachments;
+  }
 
   const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
@@ -82,13 +101,7 @@ async function sendBrevoEmail({
       "api-key": apiKey,
       "content-type": "application/json",
     },
-    body: JSON.stringify({
-      sender,
-      to: [{ email: cleanTo, name: String(toName || "").trim() || undefined }],
-      subject,
-      textContent,
-      htmlContent,
-    }),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(10000),
   });
 
@@ -327,7 +340,7 @@ export async function sendEmployeeVerificationPendingEmail({
 
 /**
  * Sent only after approval (or resend of an approved card).
- * Includes the direct card link, inline QR code, and /otherInformation/<token> link.
+ * Includes the direct card link, QR code, attachment, and /otherInformation/<token> link.
  */
 export async function sendEmployeeCardEmail({
   to,
@@ -344,7 +357,6 @@ export async function sendEmployeeCardEmail({
   const resolvedOtherInfoUrl =
     String(otherInfoUrl || "").trim() || buildOtherInfoUrl(resolvedCardId);
   const qrBuffer = await generateBrandedQrPng(cardUrl, 512);
-  const qrDataUri = `data:image/png;base64,${qrBuffer.toString("base64")}`;
 
   const apiBase = firstOrigin(
     process.env.API_PUBLIC_URL,
@@ -360,6 +372,13 @@ export async function sendEmployeeCardEmail({
     "Thank you for submitting your details for your digital card.";
   const escapedName = escapeHtml(safeName);
   const escapedMessage = escapeHtml(safeMessage);
+  const safeFileSlug = String(cardSlug || "card").replace(
+    /[^a-zA-Z0-9_-]+/g,
+    "-",
+  );
+  const qrFileName = `${safeFileSlug}-qr.png`;
+  const qrImgSrc =
+    qrDownloadUrl || `data:image/png;base64,${qrBuffer.toString("base64")}`;
 
   const downloadButtonHtml = qrDownloadUrl
     ? `<a
@@ -407,7 +426,7 @@ export async function sendEmployeeCardEmail({
           <td align="center">
             <div style="display: inline-block; padding: 10px; border-radius: 12px; background: #F7EFE8; border: 1px solid rgba(74, 37, 17, 0.3);">
               <img
-                src="${qrDataUri}"
+                src="${qrImgSrc}"
                 alt="Digital Card QR Code"
                 width="212"
                 height="212"
@@ -431,5 +450,11 @@ export async function sendEmployeeCardEmail({
     subject: `Your Digital Card & QR Code - ${safeName}`,
     textContent,
     htmlContent,
+    attachments: [
+      {
+        name: qrFileName,
+        content: qrBuffer.toString("base64"),
+      },
+    ],
   });
 }
