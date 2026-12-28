@@ -217,15 +217,6 @@ function normalizeSecretCode(rawValue) {
   return String(rawValue).replace(/\D/g, "").trim();
 }
 
-function hashSecretCode(rawValue) {
-  const cleanDigits = normalizeSecretCode(rawValue);
-  if (!cleanDigits) return null;
-  return crypto
-    .createHmac("sha256", getJwtSecret())
-    .update(`secret_code:${cleanDigits}`)
-    .digest("hex");
-}
-
 function resolveCardSlug(row) {
   const saved = String(row?.public_slug || "").trim();
   if (saved) return saved;
@@ -236,7 +227,7 @@ function resolveCardSlug(row) {
 function mapCardRow(row) {
   if (!row) return null;
   const dept = row.department || row.dep || "";
-  const storedSecretHash = String(row.secret_code || "").trim();
+  const secretCode = normalizeSecretCode(row.secret_code);
   const publicSlug = resolveCardSlug(row);
   return {
     id: row.id,
@@ -247,9 +238,9 @@ function mapCardRow(row) {
     department: dept,
     dep: dept,
     venture: row.venture || "",
-    secretCode: "",
-    secret_code: "",
-    hasSecretCode: Boolean(storedSecretHash),
+    secretCode,
+    secret_code: secretCode,
+    hasSecretCode: Boolean(secretCode),
     email: row.email || "",
     phone: row.phone || "",
     address: row.address || "",
@@ -335,9 +326,9 @@ async function findDuplicateCard({
 }) {
   const cleanPhone = normalizePhone10(phone);
   const cleanEmail = normalizeEmail(email);
-  const cleanSecretHash = hashSecretCode(secretCode);
+  const cleanSecretCode = normalizeSecretCode(secretCode) || null;
 
-  if (!cleanPhone && !cleanEmail && !cleanSecretHash) {
+  if (!cleanPhone && !cleanEmail && !cleanSecretCode) {
     return null;
   }
 
@@ -352,7 +343,7 @@ async function findDuplicateCard({
 
     const rowPhone = normalizePhone10(row.phone);
     const rowEmail = normalizeEmail(row.email);
-    const rowSecretHash = String(row.secret_code || "").trim() || null;
+    const rowSecretCode = normalizeSecretCode(row.secret_code) || null;
 
     const phoneMatch = Boolean(
       cleanPhone && rowPhone && cleanPhone === rowPhone,
@@ -361,7 +352,7 @@ async function findDuplicateCard({
       cleanEmail && rowEmail && cleanEmail === rowEmail,
     );
     const secretMatch = Boolean(
-      cleanSecretHash && rowSecretHash && cleanSecretHash === rowSecretHash,
+      cleanSecretCode && rowSecretCode && cleanSecretCode === rowSecretCode,
     );
 
     if (secretMatch) return { field: "secret_code", card: row };
@@ -1131,7 +1122,7 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
     const cleanDepartment = String(department ?? dep ?? "").trim();
     const cleanVenture = String(venture ?? venture_name ?? "").trim();
     const rawSecretCode = normalizeSecretCode(secretCode ?? secret_code);
-    const secretCodeHash = hashSecretCode(rawSecretCode);
+    const storedSecretCode = rawSecretCode || null;
     const cleanPhone = normalizePhone10(phone);
     const cleanEmail = normalizeEmail(email);
     const cleanBlood = String(bloodGroup || blood_group || "").trim();
@@ -1181,7 +1172,7 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
             cleanTitle,
             cleanDepartment || null,
             cleanVenture || null,
-            secretCodeHash,
+            storedSecretCode,
             cleanEmail,
             cleanPhone,
             address ? String(address).trim() : "",
@@ -1307,10 +1298,8 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
     const rawSecretCode = hasSecretCodeInput
       ? normalizeSecretCode(secretCode ?? secret_code)
       : "";
-    const nextSecretCodeHash = hasSecretCodeInput
-      ? rawSecretCode
-        ? hashSecretCode(rawSecretCode)
-        : null
+    const nextSecretCode = hasSecretCodeInput
+      ? rawSecretCode || null
       : existingRows[0].secret_code || null;
 
     const cleanPhone = normalizePhone10(
@@ -1359,7 +1348,7 @@ app.put("/api/cards/:id", requireAdmin, async (req, res) => {
         cleanTitle,
         cleanDepartment || null,
         cleanVenture || null,
-        nextSecretCodeHash,
+        nextSecretCode,
         cleanEmail,
         cleanPhone,
         address !== undefined

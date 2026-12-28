@@ -104,6 +104,8 @@ export function buildCard(formData) {
 
     emergencyNumber: (formData.emergencyNumber || "").trim(),
 
+    secretCode: (formData.secretCode || "").trim(),
+
     company: COMPANY_NAME,
 
     website: COMPANY_WEBSITE,

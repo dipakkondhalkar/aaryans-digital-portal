@@ -210,8 +210,8 @@ export async function generateBrandedQrPng(cardUrl, size = 512) {
 }
 
 /**
- * Sent right after an external employee submits the form (status === "pending").
- * Intentionally omits the card link and QR code.
+- Sent right after an external employee submits the form (status === "pending").
+- Intentionally omits the card link and QR code.
  */
 export async function sendEmployeeVerificationPendingEmail({
   to,
@@ -343,9 +343,13 @@ export async function sendEmployeeVerificationPendingEmail({
   });
 }
 
+function renderEmailButton(label, href, bgColor, textColor) {
+  return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:6px 12px;background:${bgColor};color:${textColor};text-decoration:none;border-radius:5px;font-weight:600;font-size:12px;line-height:1.2;border:1px solid #4A2511;">${escapeHtml(label)}</a>`;
+}
+
 /**
- * Sent only after approval (or resend of an approved card).
- * Order: Card Link -> Additional Information Form -> Download link (PNG attached).
+- Sent only after approval (or internal admin create / resend of an approved card).
+- Order: Card Link button -> Additional Information Form button -> Download QR link (PNG attached).
  */
 export async function sendEmployeeCardEmail({
   to,
@@ -374,7 +378,7 @@ export async function sendEmployeeCardEmail({
 
   const safeName = String(employeeName || "Team Member").trim();
   const safeMessage =
-    thankYouMessage || "Here is your digital business card link and QR code.";
+    thankYouMessage || "Here is your digital card link and QR code.";
   const escapedName = escapeHtml(safeName);
   const escapedMessage = escapeHtml(safeMessage);
   const safeFileSlug = String(cardSlug || "card").replace(
@@ -386,38 +390,54 @@ export async function sendEmployeeCardEmail({
   const otherInfoLineText = resolvedOtherInfoUrl
     ? `Additional Information Form: ${resolvedOtherInfoUrl}`
     : "";
-  const otherInfoLineHtml = resolvedOtherInfoUrl
-    ? `<p>Additional Information Form: <a href="${resolvedOtherInfoUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(resolvedOtherInfoUrl)}</a></p>`
+  const otherInfoRowHtml = resolvedOtherInfoUrl
+    ? `
+      <div style="margin: 0 0 14px;">
+        <div style="font-size: 13px; font-weight: 700; color: #4A2511; margin-bottom: 5px;">Additional Information Form</div>
+        ${renderEmailButton("Click Here", resolvedOtherInfoUrl, "#FAF7F4", "#2B1509")}
+      </div>
+    `
     : "";
 
   const downloadLineText = qrDownloadUrl
     ? `Download QR Code: ${qrDownloadUrl}`
     : `Attachment: ${qrFileName}`;
   const downloadLineHtml = qrDownloadUrl
-    ? `<p><a href="${qrDownloadUrl}" target="_blank" rel="noopener noreferrer">Download QR Code</a></p>`
-    : `<p>Attachment: ${escapeHtml(qrFileName)}</p>`;
+    ? `<p style="margin: 14px 0 0; font-size: 13px;"><a href="${escapeHtml(qrDownloadUrl)}" target="_blank" rel="noopener noreferrer" style="color:#5B1B20;font-weight:600;text-decoration:underline;">Download QR Code</a></p>`
+    : `<p style="margin: 14px 0 0; font-size: 13px;">Attachment: ${escapeHtml(qrFileName)}</p>`;
 
   const textContent = [
     `Hello ${safeName},`,
     "",
     safeMessage,
     "",
-    `Card Link: ${cardUrl}`,
+    `Digital Card: ${cardUrl}`,
     otherInfoLineText,
     downloadLineText,
   ]
     .filter(Boolean)
     .join("\n");
 
-  const htmlContent = [
-    `<p>Hello ${escapedName},</p>`,
-    `<p>${escapedMessage}</p>`,
-    `<p>Card Link: <a href="${cardUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(cardUrl)}</a></p>`,
-    otherInfoLineHtml,
-    downloadLineHtml,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const htmlContent = `
+    <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #2B1509; max-width: 600px; margin: 0 auto; background: #FAF7F4; border: 1px solid rgba(74, 37, 17, 0.25); border-radius: 12px; overflow: hidden;">
+      <div style="background: #2B1509; color: #E2BA6E; padding: 18px 24px;">
+        <div style="font-size: 18px; font-weight: 700; letter-spacing: 0.4px;">AARYANS GROUP OF COMPANIES</div>
+      </div>
+
+      <div style="padding: 24px; background: #FFFFFF;">
+        <p style="margin: 0 0 12px;">Hello ${escapedName},</p>
+        <p style="margin: 0 0 18px;">${escapedMessage}</p>
+
+        <div style="margin: 0 0 14px;">
+          <div style="font-size: 13px; font-weight: 700; color: #4A2511; margin-bottom: 5px;">Digital Card</div>
+          ${renderEmailButton("Click Here", cardUrl, "#2B1509", "#E2BA6E")}
+        </div>
+
+        ${otherInfoRowHtml}
+        ${downloadLineHtml}
+      </div>
+    </div>
+  `;
 
   return sendBrevoEmail({
     toEmail: to,
