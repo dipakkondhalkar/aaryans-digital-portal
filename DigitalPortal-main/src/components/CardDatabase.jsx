@@ -6,6 +6,7 @@ import {
   Eye,
   Trash2,
   Edit,
+  Lock,
   Check,
   CheckCircle2,
   AlertCircle,
@@ -27,10 +28,27 @@ const STATUS_TABS = [
   { key: "rejected", label: "Rejected" },
 ];
 
-const PAGE_SIZE = 4;
+const PAGE_SIZE = 7;
+
+function getOriginLabel(card) {
+  const raw = String(
+    card?.source || card?.origin || card?.submission_type || "",
+  ).toLowerCase();
+  if (raw.includes("internal") || raw.includes("admin")) return "Internal";
+  if (
+    raw.includes("external") ||
+    raw.includes("public") ||
+    raw.includes("form")
+  ) {
+    return "External";
+  }
+  return "";
+}
 
 export default function CardDatabase({
   cards = [],
+  canEdit = true,
+  canDelete = true,
   onView,
   onEdit,
   onDelete,
@@ -41,6 +59,7 @@ export default function CardDatabase({
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
+  const [selectedCardId, setSelectedCardId] = useState(null);
   const [cardToDelete, setCardToDelete] = useState(null);
   const [deletingCard, setDeletingCard] = useState(false);
   const [cardToResend, setCardToResend] = useState(null);
@@ -115,12 +134,19 @@ export default function CardDatabase({
     startIndex + PAGE_SIZE,
   );
 
+  const toggleProfile = (id) => {
+    setSelectedCardId((prev) => (String(prev) === String(id) ? null : id));
+  };
+
   const handleConfirmDelete = async () => {
-    if (!cardToDelete || deletingCard) return;
+    if (!canDelete || !cardToDelete || deletingCard) return;
 
     setDeletingCard(true);
     try {
       await onDelete?.(cardToDelete.id);
+      if (String(selectedCardId) === String(cardToDelete.id)) {
+        setSelectedCardId(null);
+      }
       setCardToDelete(null);
     } finally {
       setDeletingCard(false);
@@ -209,7 +235,7 @@ export default function CardDatabase({
       onClick={() => handleRequestResend(card)}
       disabled={!hasEmail || isResending}
       title={hasEmail ? `Resend email to ${card.email}` : "No email saved"}
-      className="inline-flex items-center gap-1 rounded-lg border border-[#4A2511]/25 bg-[#FAF4EE] px-3 py-1.5 text-[#4A2511] transition hover:bg-[#EFE2D5] disabled:cursor-not-allowed disabled:opacity-50"
+      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#4A2511]/25 bg-[#FAF4EE] px-3 text-[#4A2511] transition hover:bg-[#EFE2D5] disabled:cursor-not-allowed disabled:opacity-50"
     >
       <Mail className="h-3.5 w-3.5" />
       <span>{isResending ? "Sending..." : "Resend"}</span>
@@ -261,15 +287,17 @@ export default function CardDatabase({
         </div>
       </div>
 
-      {/* COMPACT PAGINATED RECORD CARDS LIST (MAX 4 PER PAGE) */}
+      {/* COMPACT PAGINATED RECORD CARDS LIST (MAX 7 PER PAGE) */}
       <div className="space-y-2">
         {paginatedCards.map((card) => {
           const displayName = card.fullName || card.full_name || "";
           const departmentValue = card.department || card.dep || "";
+          const originLabel = getOriginLabel(card);
           const normalizedStatus = String(
             card.status || "approved",
           ).toLowerCase();
           const isApproved = normalizedStatus === "approved";
+          const isSelected = String(selectedCardId) === String(card.id);
           const isResending =
             String(resendingId) === String(card.id) ||
             String(resendingCardId) === String(card.id);
@@ -278,16 +306,37 @@ export default function CardDatabase({
           return (
             <div
               key={card.id}
-              className="rounded-xl border bg-white px-4 py-3 shadow-sm transition hover:border-slate-300"
+              className={`rounded-xl border bg-white px-4 py-3 shadow-sm transition ${
+                isSelected
+                  ? "border-[#5B1B20]/50 ring-1 ring-[#5B1B20]/15"
+                  : "border-slate-200 hover:border-slate-300 hover:bg-slate-50/40"
+              }`}
             >
-              {/* TOP ROW: COMPACT INFO + MINI QR */}
-              <div className="flex items-start justify-between gap-3">
+              {/* CLICKABLE PROFILE ROW */}
+              <div
+                role="button"
+                tabIndex={0}
+                aria-expanded={isSelected}
+                onClick={() => toggleProfile(card.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    toggleProfile(card.id);
+                  }
+                }}
+                className="flex cursor-pointer items-start justify-between gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5B1B20]"
+              >
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="truncate text-sm font-bold text-slate-900">
                       {displayName}
                     </h3>
                     {renderStatusPill(normalizedStatus)}
+                    {originLabel && (
+                      <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                        {originLabel}
+                      </span>
+                    )}
                     {card.title && (
                       <span className="truncate text-xs text-slate-500">
                         · {card.title}
@@ -329,18 +378,20 @@ export default function CardDatabase({
                 )}
               </div>
 
-              <hr className="my-2.5 border-slate-100" />
-
-              {/* COMPACT ACTION BAR */}
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-                {!isApproved ? (
-                  <>
-                    {onStatusChange && (
+              {/* REVEALED ON CLICK: VIEW, EDIT, RESEND, DELETE */}
+              {isSelected && (
+                <>
+                  <hr className="my-2.5 border-slate-100" />
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex flex-wrap items-center gap-1.5 text-xs font-semibold"
+                  >
+                    {!isApproved && onStatusChange && (
                       <>
                         <button
                           type="button"
                           onClick={() => onStatusChange(card.id, "approved")}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-white transition hover:bg-emerald-700"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-white transition hover:bg-emerald-700"
                         >
                           <Check className="h-3.5 w-3.5" />
                           <span>Approve</span>
@@ -349,7 +400,7 @@ export default function CardDatabase({
                         <button
                           type="button"
                           onClick={() => onStatusChange(card.id, "rejected")}
-                          className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-white transition hover:bg-rose-700"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-rose-600 px-3 text-white transition hover:bg-rose-700"
                         >
                           <X className="h-3.5 w-3.5" />
                           <span>Reject</span>
@@ -357,52 +408,79 @@ export default function CardDatabase({
                       </>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => onView(card)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-700 transition hover:bg-slate-50"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>View</span>
-                    </button>
+                    {onView && (
+                      <button
+                        type="button"
+                        onClick={() => onView(card)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-slate-700 transition hover:bg-slate-50"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>View</span>
+                      </button>
+                    )}
+
+                    {onEdit && (
+                      <button
+                        type="button"
+                        disabled={!canEdit}
+                        aria-disabled={!canEdit}
+                        onClick={() => canEdit && onEdit({ ...card })}
+                        title={
+                          canEdit
+                            ? "Edit card"
+                            : "Unauthorized: Edit permission required"
+                        }
+                        className={
+                          canEdit
+                            ? "inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300/80 bg-amber-50 px-3 text-amber-800 transition hover:bg-amber-100"
+                            : "inline-flex h-8 cursor-not-allowed items-center gap-1 rounded-lg border border-slate-200 bg-slate-100/80 px-3 text-slate-400 opacity-75"
+                        }
+                      >
+                        {canEdit ? (
+                          <Edit className="h-3.5 w-3.5 text-amber-700" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                        <span>Edit</span>
+                      </button>
+                    )}
 
                     {onResendEmail &&
                       renderResendButton(card, isResending, hasEmail)}
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onView(card)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-slate-700 transition hover:bg-slate-50"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>View</span>
-                    </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onEdit({ ...card })}
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-1.5 text-amber-800 transition hover:bg-amber-100"
-                    >
-                      <Edit className="h-3.5 w-3.5 text-amber-700" />
-                      <span>Edit</span>
-                    </button>
-
-                    {onResendEmail &&
-                      renderResendButton(card, isResending, hasEmail)}
-
-                    <button
-                      type="button"
-                      onClick={() => setCardToDelete(card)}
-                      className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-rose-600 transition hover:bg-rose-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Delete</span>
-                    </button>
-                  </>
-                )}
-              </div>
+                    {onDelete && (
+                      <button
+                        type="button"
+                        disabled={!canDelete}
+                        aria-disabled={!canDelete}
+                        onClick={() => canDelete && setCardToDelete(card)}
+                        aria-label={
+                          canDelete
+                            ? `Delete card for ${displayName}`
+                            : `Delete restricted for ${displayName}`
+                        }
+                        title={
+                          canDelete
+                            ? "Delete card"
+                            : "Unauthorized: Delete permission required"
+                        }
+                        className={
+                          canDelete
+                            ? "inline-flex h-8 items-center gap-1 rounded-lg px-3 text-rose-600 transition hover:bg-rose-50"
+                            : "inline-flex h-8 cursor-not-allowed items-center gap-1 rounded-lg border border-slate-200 bg-slate-100/80 px-3 text-slate-400 opacity-75"
+                        }
+                      >
+                        {canDelete ? (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        ) : (
+                          <Lock className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                        <span>Delete</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           );
         })}
@@ -633,7 +711,7 @@ export default function CardDatabase({
         )}
 
       <ConfirmDeleteModal
-        isOpen={Boolean(cardToDelete)}
+        isOpen={Boolean(cardToDelete) && canDelete}
         title="Delete Card Record"
         message="Are you sure you want to delete this card record? This action cannot be undone."
         itemName={
