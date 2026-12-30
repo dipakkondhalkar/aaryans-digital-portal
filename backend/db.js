@@ -24,6 +24,10 @@ const dbName = process.env.DB_NAME || "aaryans_cards";
 export const pool = mysql.createPool({
   ...dbConfig,
   database: dbName,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
+  maxIdle: 5,
+  idleTimeout: 60000,
 });
 
 export async function initializeDatabase() {

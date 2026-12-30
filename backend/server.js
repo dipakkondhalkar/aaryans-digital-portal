@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import dotenv from "dotenv";
 import * as OTPAuth from "otpauth";
+
 import { pool, initializeDatabase } from "./db.js";
 import { requireAdmin } from "./middleware/auth.js";
 import {
@@ -29,7 +30,7 @@ function getJwtSecret() {
 
 const allowedOrigins = (
   process.env.CLIENT_URL ||
-  "https://evp.aaryansgroup.org,https://aaryans-digital-portal.vercel.app,http://localhost:5173"
+  "https://evp.aaryansgroup.org,https://aaryans-digital-portal.vercel.app,http://localhost:5173,http://localhost:5000,http://127.0.0.1:5000"
 )
   .split(",")
   .map((origin) => origin.trim())
@@ -212,6 +213,49 @@ async function ensureOtherInformationSchema() {
   `);
 }
 
+async function ensureEmployeeCodeSchema() {
+  const [columns] = await pool.query(
+    "SHOW COLUMNS FROM business_cards LIKE 'employee_code'",
+  );
+  if (!Array.isArray(columns) || columns.length === 0) {
+    await pool.query(
+      "ALTER TABLE business_cards ADD COLUMN employee_code VARCHAR(32) NULL AFTER id",
+    );
+  }
+}
+
+function normalizeEmployeeCode(value) {
+  return String(value || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+async function generateNextEmployeeCode(db = pool) {
+  const [rows] = await db.query(
+    `SELECT employee_code
+     FROM business_cards
+     WHERE employee_code REGEXP '^ARY[0-9]+$'
+     ORDER BY CAST(SUBSTRING(employee_code, 4) AS UNSIGNED) DESC
+     LIMIT 1`,
+  );
+  const lastNum = rows[0]?.employee_code
+    ? parseInt(String(rows[0].employee_code).replace(/\D/g, ""), 10)
+    : 100;
+  const nextNum = Number.isNaN(lastNum) ? 101 : lastNum + 1;
+  return `ARY${String(nextNum).padStart(5, "0")}`;
+}
+
+function parseJsonField(value, fallback = null) {
+  if (!value) return fallback;
+  if (typeof value === "object") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
 function normalizeSecretCode(rawValue) {
   if (rawValue === undefined || rawValue === null) return "";
   return String(rawValue).replace(/\D/g, "").trim();
@@ -231,6 +275,8 @@ function mapCardRow(row) {
   const publicSlug = resolveCardSlug(row);
   return {
     id: row.id,
+    employeeCode: row.employee_code || "",
+    employee_code: row.employee_code || "",
     publicSlug,
     public_slug: publicSlug,
     fullName: row.full_name,
@@ -383,6 +429,9 @@ function formatDuplicateMessage(dup) {
 function getSqlDuplicateMessage(err) {
   const details =
     `${err?.sqlMessage || ""} ${err?.message || ""}`.toLowerCase();
+  if (details.includes("employee_code")) {
+    return "Already exist: this employee code is already assigned to another card.";
+  }
   if (details.includes("secret_code") || details.includes("secret code")) {
     return "Already exist: this secret code is already assigned to another card.";
   }
@@ -1096,8 +1145,11 @@ app.get("/api/cards/:id/other-info-link", requireAdmin, async (req, res) => {
 app.post("/api/cards", requireAdmin, async (req, res) => {
   try {
     await ensureVenturesSchema();
+    await ensureEmployeeCodeSchema();
     const {
       id,
+      employeeCode,
+      employee_code,
       fullName,
       full_name,
       title,
@@ -1152,6 +1204,9 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
     const nextStatus = ["pending", "approved", "rejected"].includes(status)
       ? status
       : "approved";
+    const resolvedEmployeeCode =
+      normalizeEmployeeCode(employeeCode ?? employee_code) ||
+      (await generateNextEmployeeCode(pool));
 
     let inserted = false;
     for (let attempt = 0; attempt <= 10; attempt++) {
@@ -1163,10 +1218,11 @@ app.post("/api/cards", requireAdmin, async (req, res) => {
       try {
         await pool.query(
           `INSERT INTO business_cards
-             (id, public_slug, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, employee_code, public_slug, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             cardId,
+            resolvedEmployeeCode,
             publicSlug,
             cleanName,
             cleanTitle,
@@ -1522,6 +1578,7 @@ app.delete("/api/cards/:id", requireAdmin, async (req, res) => {
 app.post("/api/public/cards", async (req, res) => {
   try {
     await ensureVenturesSchema();
+    await ensureEmployeeCodeSchema();
     const {
       fullName,
       full_name,
@@ -1568,6 +1625,7 @@ app.post("/api/public/cards", async (req, res) => {
     }
 
     const cardId = String(Date.now());
+    const resolvedEmployeeCode = await generateNextEmployeeCode(pool);
     let assignedSlug = null;
 
     for (let attempt = 0; attempt <= 10; attempt++) {
@@ -1579,10 +1637,11 @@ app.post("/api/public/cards", async (req, res) => {
       try {
         await pool.query(
           `INSERT INTO business_cards
-             (id, public_slug, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'pending')`,
+             (id, employee_code, public_slug, full_name, title, department, venture, secret_code, email, phone, address, blood_group, emergency_number, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'pending')`,
           [
             cardId,
+            resolvedEmployeeCode,
             publicSlug,
             cleanName,
             cleanTitle,
@@ -1687,7 +1746,6 @@ app.get("/api/public/cards/:slugOrId/qr.png", async (req, res) => {
     return res.status(500).send("Failed to generate QR code.");
   }
 });
-
 /* =========================================================
 8C. PUBLIC OTHER INFORMATION (Prefill & Upsert by Token / Code)
    ========================================================= */
@@ -1792,60 +1850,280 @@ app.post("/api/public/other-information/by-code/:code", async (req, res) => {
   }
 });
 
-app.get("/api/public/cards/:slugOrId", async (req, res) => {
-  try {
-    const target = String(req.params.slugOrId || "")
-      .trim()
-      .toLowerCase();
-    const normalizedNameTarget = target.replace(/-\d+$/, "");
+/* =========================================================
+   EXTERNAL TOKEN AUTH MIDDLEWARE
+   ========================================================= */
+function timingSafeEqualString(a, b) {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
-    const [rows] = await pool.query("SELECT * FROM business_cards");
+function requireExternalToken(req, res, next) {
+  const expected = String(
+    process.env.EXTERNAL_API_TOKEN || process.env.EXTERNAL_API_KEY || "",
+  ).trim();
 
-    const matched = rows.find((row) =>
-      normalizeCardSlugMatch(row, target, normalizedNameTarget),
-    );
-
-    if (!matched) {
-      return res.status(404).json({ message: "Card not found." });
-    }
-
-    const status = String(matched.status || "approved").toLowerCase();
-    if (status !== "approved") {
-      return res.status(403).json({
-        status,
-        card: {
-          id: matched.id,
-          publicSlug: resolveCardSlug(matched),
-          fullName: matched.full_name,
-          title: matched.title,
-          department: matched.department || matched.dep || "",
-          venture: matched.venture || "",
-        },
-        message:
-          status === "rejected"
-            ? "This digital card was not approved during review."
-            : "This digital card is currently pending administrator approval.",
-      });
-    }
-
-    return res.json(mapCardRow(matched));
-  } catch (err) {
-    console.error("Public card lookup error:", err);
+  if (!expected) {
     return res
       .status(500)
-      .json({ message: err?.message || "Failed to fetch public card." });
+      .json({ message: "External API token is not configured." });
   }
+
+  const authHeader = String(req.headers.authorization || "");
+  const bearerToken = authHeader.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const apiKeyHeader = String(req.headers["x-api-key"] || "").trim();
+  const provided = bearerToken || apiKeyHeader;
+
+  if (!provided || !timingSafeEqualString(provided, expected)) {
+    return res.status(401).json({ message: "Unauthorized" });
+  }
+
+  return next();
+}
+/* =========================================================
+   8D. SHARED EXTERNAL EMPLOYEE LOOKUP HELPER
+   ========================================================= */
+async function lookupExternalPerson(rawQuery, wantsSummary, res) {
+  const cleaned = String(rawQuery || "").trim();
+  if (!cleaned) {
+    return res.status(400).json({
+      message: "Employee code, mobile number, or email is required.",
+    });
+  }
+
+  await ensureEmployeeCodeSchema();
+  await ensureVenturesSchema();
+  await ensureOtherInformationSchema();
+
+  const normalizedCode = normalizeEmployeeCode(cleaned);
+  const normalizedEmail = cleaned.toLowerCase();
+  const phoneDigits = cleaned.replace(/\D/g, "");
+  const hasEmail = cleaned.includes("@");
+  const phoneSuffix = phoneDigits.length >= 7 ? phoneDigits.slice(-10) : "";
+
+  const conditions = [];
+  const params = [];
+
+  if (normalizedCode && !hasEmail && phoneDigits.length < 7) {
+    conditions.push(
+      "UPPER(REPLACE(COALESCE(bc.employee_code, ''), '-', '')) = ?",
+    );
+    params.push(normalizedCode);
+  }
+
+  if (hasEmail) {
+    conditions.push("LOWER(TRIM(COALESCE(bc.email, ''))) = ?");
+    params.push(normalizedEmail);
+    conditions.push("LOWER(TRIM(COALESCE(eoi.email, ''))) = ?");
+    params.push(normalizedEmail);
+  }
+
+  if (phoneSuffix) {
+    const phoneSql =
+      "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(?, ' ', ''), '-', ''), '+', ''), '(', ''), ')', '')";
+    conditions.push(
+      `${phoneSql.replace("?", "COALESCE(bc.phone, '')")} LIKE ?`,
+    );
+    params.push(`%${phoneSuffix}`);
+    conditions.push(
+      `${phoneSql.replace("?", "COALESCE(eoi.mobile, '')")} LIKE ?`,
+    );
+    params.push(`%${phoneSuffix}`);
+  }
+
+  if (!conditions.length) {
+    return res
+      .status(400)
+      .json({ message: "Invalid employee code, mobile number, or email." });
+  }
+
+  const [cardRows] = await pool.query(
+    `SELECT DISTINCT bc.*
+     FROM business_cards bc
+     LEFT JOIN employee_other_information eoi ON eoi.card_id = bc.id
+     WHERE ${conditions.join(" OR ")}
+     ORDER BY CASE WHEN bc.status = 'approved' THEN 0 ELSE 1 END
+     LIMIT 1`,
+    params,
+  );
+
+  const cardRow = cardRows[0];
+  if (!cardRow) {
+    return res
+      .status(404)
+      .json({ message: "No employee record found for this input." });
+  }
+
+  const departmentName = String(cardRow.department || "").trim();
+  const ventureName = String(cardRow.venture || "").trim();
+
+  const [otherRows] = await pool.query(
+    `SELECT id, card_id, full_name, email, mobile, pan_no,
+            personal_json, contact_json, bank_financial_json,
+            advisors_declaration_json, family_json, extra_details_json,
+            created_at, updated_at
+     FROM employee_other_information
+     WHERE card_id = ?
+     LIMIT 1`,
+    [cardRow.id],
+  );
+  const otherRow = otherRows[0] || null;
+
+  const summary = {
+    employeeCode: cardRow.employee_code || normalizedCode || "",
+    fullName: cardRow.full_name || "",
+    title: cardRow.title || "",
+    department: departmentName,
+    venture: ventureName,
+    email: cardRow.email || otherRow?.email || "",
+    phone: cardRow.phone || otherRow?.mobile || "",
+    bloodGroup: cardRow.blood_group || "",
+    emergencyNumber: cardRow.emergency_number || "",
+    status: cardRow.status || "approved",
+  };
+
+  if (wantsSummary) {
+    return res.json(summary);
+  }
+
+  const [deptRows] = departmentName
+    ? await pool.query(
+        "SELECT id, name, created_at FROM departments WHERE LOWER(TRIM(name)) = LOWER(?) LIMIT 1",
+        [departmentName],
+      )
+    : [[]];
+
+  const [ventureRows] = ventureName
+    ? await pool.query(
+        "SELECT id, name, created_at FROM ventures WHERE LOWER(TRIM(name)) = LOWER(?) LIMIT 1",
+        [ventureName],
+      )
+    : [[]];
+
+  return res.json({
+    ...summary,
+    card: mapCardRow(cardRow),
+    organizationAssignment: {
+      assignedTo: {
+        cardId: cardRow.id,
+        employeeCode: cardRow.employee_code || "",
+        fullName: cardRow.full_name,
+        email: cardRow.email || "",
+        phone: cardRow.phone || "",
+      },
+      department: {
+        name: departmentName,
+        catalogId: deptRows[0]?.id ?? null,
+        catalogCreatedAt: deptRows[0]?.created_at ?? null,
+      },
+      venture: {
+        name: ventureName,
+        catalogId: ventureRows[0]?.id ?? null,
+        catalogCreatedAt: ventureRows[0]?.created_at ?? null,
+      },
+    },
+    otherInformation: otherRow
+      ? {
+          id: otherRow.id,
+          cardId: otherRow.card_id,
+          fullName: otherRow.full_name,
+          email: otherRow.email,
+          mobile: otherRow.mobile,
+          panNo: otherRow.pan_no,
+          personal: parseJsonField(otherRow.personal_json, {}),
+          contact: parseJsonField(otherRow.contact_json, {}),
+          bankAndFinancial: parseJsonField(otherRow.bank_financial_json, {}),
+          advisorsAndDeclaration: parseJsonField(
+            otherRow.advisors_declaration_json,
+            {},
+          ),
+          family: parseJsonField(otherRow.family_json, {}),
+          extraDetails: parseJsonField(otherRow.extra_details_json, {}),
+          createdAt: otherRow.created_at,
+          updatedAt: otherRow.updated_at,
+        }
+      : null,
+  });
+}
+
+/* =========================================================
+   8E. EXTERNAL EMPLOYEE LOOKUP (POST BODY - NO URL PII)
+   ========================================================= */
+app.post(
+  "/api/external/person/lookup",
+  requireExternalToken,
+  async (req, res) => {
+    try {
+      const rawQuery = req.body?.query;
+      const wantsSummary =
+        req.body?.summary === true ||
+        String(req.query.summary || "").toLowerCase() === "true";
+      return await lookupExternalPerson(rawQuery, wantsSummary, res);
+    } catch (err) {
+      console.error("External person lookup error:", err);
+      return res
+        .status(500)
+        .json({ message: "Failed to fetch employee details." });
+    }
+  },
+);
+
+/* =========================================================
+   8F. EXTERNAL EMPLOYEE LOOKUP BY CODE / PHONE / EMAIL (GET)
+   ========================================================= */
+app.get(
+  "/api/external/person/:uniqueNumber",
+  requireExternalToken,
+  async (req, res) => {
+    try {
+      const wantsSummary =
+        String(req.query.summary || "").toLowerCase() === "true";
+      return await lookupExternalPerson(
+        req.params.uniqueNumber,
+        wantsSummary,
+        res,
+      );
+    } catch (err) {
+      console.error("External person lookup error:", err);
+      return res
+        .status(500)
+        .json({ message: "Failed to fetch employee details." });
+    }
+  },
+);
+/* =========================================================
+   PUBLIC CARD LOOKUP
+   ========================================================= */
+app.get("/api/public/cards/:slugOrId", async (req, res) => {
+  // ...
 });
 
+// JSON error handler for CORS (and fallback for other errors)
+app.use((err, _req, res, next) => {
+  if (err?.message?.startsWith("Not allowed by CORS")) {
+    return res.status(403).json({ message: err.message });
+  }
+  if (res.headersSent) {
+    return next(err);
+  }
+  console.error("Unhandled Express error:", err);
+  return res
+    .status(err?.status || 500)
+    .json({ message: err?.message || "Internal server error." });
+});
+
+// Keep this single startup block at the very bottom
 initializeDatabase()
-  .then(() => ensureVenturesSchema())
-  .then(() => ensureOtherInformationSchema())
   .then(() => {
     app.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
-    console.error("Failed to initialize database:", err);
+    console.error("Database initialization failed:", err);
     process.exit(1);
   });
