@@ -28,26 +28,52 @@ function getJwtSecret() {
   return process.env.JWT_SECRET || "dev-only-change-jwt-secret";
 }
 
-const allowedOrigins = (
-  process.env.CLIENT_URL ||
-  "https://evp.aaryansgroup.org,https://aaryans-digital-portal.vercel.app,http://localhost:5173,http://localhost:5000,http://127.0.0.1:5000"
-)
-  .split(",")
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+function normalizeOrigin(value = "") {
+  return String(value)
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
+const allowedOrigins = new Set(
+  (
+    process.env.CLIENT_URL ||
+    "https://evp.aaryansgroup.org,https://aaryans-digital-portal.vercel.app,http://localhost:5173,http://localhost:5000,http://127.0.0.1:5000"
+  )
+    .split(",")
+    .map(normalizeOrigin)
+    .filter(Boolean),
+);
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error(`Not allowed by CORS: ${origin}`));
+      if (!origin) return callback(null, true);
+      const clean = normalizeOrigin(origin);
+      return callback(null, allowedOrigins.has(clean));
     },
     credentials: true,
   }),
 );
 app.use(express.json({ limit: "2mb" }));
+
+async function queryWithTimeout(sql, params = [], timeoutMs = 8000) {
+  let timerId;
+  try {
+    return await Promise.race([
+      pool.query(sql, params),
+      new Promise((_, reject) => {
+        timerId = setTimeout(
+          () => reject(new Error("DB_QUERY_TIMEOUT")),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timerId);
+  }
+}
 
 async function sendRecoveryOtpEmail(recipient, code) {
   const subject = "Admin Login Recovery OTP";
@@ -1718,7 +1744,7 @@ app.get("/api/public/cards/:slugOrId/qr.png", async (req, res) => {
     const target = rawParam.toLowerCase();
     const normalizedNameTarget = target.replace(/-\d+$/, "");
 
-    const [rows] = await pool.query(
+    const [rows] = await queryWithTimeout(
       "SELECT id, public_slug, full_name FROM business_cards",
     );
     const matched = rows.find((row) =>
@@ -1743,9 +1769,11 @@ app.get("/api/public/cards/:slugOrId/qr.png", async (req, res) => {
     return res.send(qrBuffer);
   } catch (err) {
     console.error("QR PNG generation failed:", err);
-    return res.status(500).send("Failed to generate QR code.");
+    const status = err?.message === "DB_QUERY_TIMEOUT" ? 504 : 500;
+    return res.status(status).send("Failed to generate QR code.");
   }
 });
+
 /* =========================================================
 8C. PUBLIC OTHER INFORMATION (Prefill & Upsert by Token / Code)
    ========================================================= */
@@ -1884,6 +1912,7 @@ function requireExternalToken(req, res, next) {
 
   return next();
 }
+
 /* =========================================================
    8D. SHARED EXTERNAL EMPLOYEE LOOKUP HELPER
    ========================================================= */
@@ -2095,11 +2124,51 @@ app.get(
     }
   },
 );
+
 /* =========================================================
    PUBLIC CARD LOOKUP
    ========================================================= */
 app.get("/api/public/cards/:slugOrId", async (req, res) => {
-  // ...
+  try {
+    const rawParam = String(req.params.slugOrId || "").trim();
+    if (!rawParam) {
+      return res.status(400).json({ message: "Invalid card slug or ID." });
+    }
+
+    const target = rawParam.toLowerCase();
+    const normalizedNameTarget = target.replace(/-\d+$/, "");
+
+    const [directRows] = await queryWithTimeout(
+      `SELECT *
+       FROM business_cards
+       WHERE id = ? OR LOWER(public_slug) = ?
+       LIMIT 5`,
+      [rawParam, target],
+    );
+
+    let matched = directRows[0] || null;
+
+    if (!matched) {
+      const [allRows] = await queryWithTimeout("SELECT * FROM business_cards");
+      matched =
+        allRows.find((row) =>
+          normalizeCardSlugMatch(row, target, normalizedNameTarget),
+        ) || null;
+    }
+
+    if (!matched) {
+      return res.status(404).json({ message: "Card not found." });
+    }
+
+    return res.json(mapCardRow(matched));
+  } catch (err) {
+    console.error(
+      "GET /api/public/cards/:slugOrId failed:",
+      err?.message || err,
+    );
+    const status = err?.message === "DB_QUERY_TIMEOUT" ? 504 : 500;
+    return res.status(status).json({ message: "Failed to load card." });
+  }
 });
 
 // JSON error handler for CORS (and fallback for other errors)
