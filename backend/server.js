@@ -24,6 +24,10 @@ const PORT = process.env.PORT || 5000;
 const emailRecoveryStore = new Map();
 const sentSubmissionEmails = new Set();
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function getJwtSecret() {
   return process.env.JWT_SECRET || "dev-only-change-jwt-secret";
 }
@@ -1732,7 +1736,7 @@ app.post("/api/public/cards", async (req, res) => {
 });
 
 /* =========================================================
-8B. PUBLIC QR CODE PNG DOWNLOAD (Matches Admin Dashboard & Email)
+   8B. PUBLIC QR CODE PNG DOWNLOAD (Matches Admin Dashboard & Email)
    ========================================================= */
 app.get("/api/public/cards/:slugOrId/qr.png", async (req, res) => {
   try {
@@ -1775,7 +1779,7 @@ app.get("/api/public/cards/:slugOrId/qr.png", async (req, res) => {
 });
 
 /* =========================================================
-8C. PUBLIC OTHER INFORMATION (Prefill & Upsert by Token / Code)
+   8C. PUBLIC OTHER INFORMATION (Prefill & Upsert by Token / Code)
    ========================================================= */
 app.get("/api/public/other-information/by-code/:code", async (req, res) => {
   try {
@@ -2091,6 +2095,9 @@ app.post(
       const wantsSummary =
         req.body?.summary === true ||
         String(req.query.summary || "").toLowerCase() === "true";
+
+      await sleep(30000);
+
       return await lookupExternalPerson(rawQuery, wantsSummary, res);
     } catch (err) {
       console.error("External person lookup error:", err);
