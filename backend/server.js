@@ -2088,35 +2088,50 @@ async function lookupExternalPerson(rawQuery, wantsSummary, res) {
 const LOOKUP_COOLDOWN_MS = 30000;
 const lastExternalLookupAt = new Map();
 
+function enforceExternalLookupCooldown(req, res) {
+  const authHeader = String(req.get("authorization") || "").trim();
+  const callerKey = authHeader || `ip:${req.ip || "unknown"}`;
+
+  const now = Date.now();
+
+  // Opportunistic cleanup so long-running Render instances don't leak memory
+  if (lastExternalLookupAt.size > 500) {
+    for (const [key, timestamp] of lastExternalLookupAt.entries()) {
+      if (now - timestamp >= LOOKUP_COOLDOWN_MS) {
+        lastExternalLookupAt.delete(key);
+      }
+    }
+  }
+
+  const prev = lastExternalLookupAt.get(callerKey) || 0;
+  const remaining = LOOKUP_COOLDOWN_MS - (now - prev);
+
+  if (prev > 0 && remaining > 0) {
+    const retryAfterSec = Math.ceil(remaining / 1000);
+    res.set("Retry-After", String(retryAfterSec));
+    res.status(429).json({
+      message: "Too many lookup requests. Please wait before retrying.",
+      retryAfterSeconds: retryAfterSec,
+    });
+    return false;
+  }
+
+  lastExternalLookupAt.set(callerKey, now);
+  return true;
+}
+
 app.post(
   "/api/external/person/lookup",
   requireExternalToken,
   async (req, res) => {
     try {
+      if (!enforceExternalLookupCooldown(req, res)) return;
+
       const rawQuery = req.body?.query;
       const wantsSummary =
         req.body?.summary === true ||
         String(req.query.summary || "").toLowerCase() === "true";
 
-      const callerKey = `${req.get("authorization") || req.ip}:${String(
-        rawQuery || "",
-      )
-        .trim()
-        .toLowerCase()}`;
-      const now = Date.now();
-      const prev = lastExternalLookupAt.get(callerKey) || 0;
-      const remaining = LOOKUP_COOLDOWN_MS - (now - prev);
-
-      if (prev > 0 && remaining > 0) {
-        const retryAfterSec = Math.ceil(remaining / 1000);
-        res.set("Retry-After", String(retryAfterSec));
-        return res.status(429).json({
-          message: "Too many lookup requests. Please wait before retrying.",
-          retryAfterSeconds: retryAfterSec,
-        });
-      }
-
-      lastExternalLookupAt.set(callerKey, now);
       return await lookupExternalPerson(rawQuery, wantsSummary, res);
     } catch (err) {
       console.error("External person lookup error:", err);
@@ -2135,6 +2150,8 @@ app.get(
   requireExternalToken,
   async (req, res) => {
     try {
+      if (!enforceExternalLookupCooldown(req, res)) return;
+
       const wantsSummary =
         String(req.query.summary || "").toLowerCase() === "true";
       return await lookupExternalPerson(
